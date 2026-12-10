@@ -8,7 +8,7 @@ import { createWorldScene } from './world/scene.js';
 import { loadWorldGen } from './world/gen.js';
 import { installInput } from './core/input.js';
 import { checkTrack } from './shared/formulas.js';
-import { openSession, createActionQueue, createSync, apiCall, applyLightState, startFromState } from './net/index.js';
+import { openSession, createActionQueue, createSync, createRtClient, apiCall, applyLightState, startFromState, RT_RENDER_DELAY_MS, RT_LOST_MS, RT_EXTRAPOLATE_MS, RT_EMOTE_MS } from './net/index.js';
 import { createLoadingScreen } from './ui/loading.js';
 import { createNotice } from './ui/notice.js';
 import { createErrorUi } from './ui/errors.js';
@@ -36,7 +36,7 @@ import { createGardenUi } from './ui/garden-ui.js';
 import { createGardenFlow } from './world/garden-flow.js';
 import { createTutorHint } from './ui/tutor-hint.js';
 import { createTutorialFlow } from './world/tutorial-flow.js';
-import { createPresence } from './shared/presence.js';
+import { createPresence, mergeFrames } from './shared/presence.js';
 import { createOthers } from './entities/others.js';
 import { createOtherVillages } from './world/other-villages.js';
 import { createMapUi } from './ui/map.js';
@@ -158,7 +158,17 @@ async function boot() {
     loading.step('world');
 
     // Присутствие (ДЛ-20): чужие бобры и деревни, карта и эмоции. Сеть приносит near, сцена только показывает.
+    // РТ-04: живой канал рисуется на now − 250 мс, PHP остаётся запасным (now − 8 с); кадры сливаются по player_id.
     const presence = createPresence();
+    const rtPresence = createPresence({
+        delayMs: RT_RENDER_DELAY_MS,
+        lostMs: RT_LOST_MS,
+        fadeInMs: 200,
+        fadeOutMs: 1000,
+        extrapolateMs: RT_EXTRAPOLATE_MS,
+    });
+    const rtPlayers = new Map(); // player_id → последняя поза из РТ
+    let rt = null;
     const othersLayer = createOthers({ scene: world.scene, groundY: world.groundY, getHero: () => world.heroPos });
     const villageLayer = createOtherVillages({ scene: world.scene, groundY: world.groundY });
     const ownVillage = start && start.spawn
@@ -176,9 +186,36 @@ async function boot() {
         if (!online || !sync) { notice.show({ text: S.emote.offline, ttlMs: 2400 }); return; }
         const at = Date.now();
         if (at - lastEmoteAt < 5000) { notice.show({ text: S.emote.cooldown, ttlMs: 1500 }); return; }
+        // Сначала живой канал: пузырь у соседей появляется сразу. Если РТ нет — прежний путь через sync.
+        if (rt && rt.sendEmote(id)) { lastEmoteAt = at; return; }
         lastEmoteAt = at;
         pendingEmote = String(id || '');
         sync.flush();
+    }
+
+    /** Запомнить позу соседа из РТ; эмоцию храним отдельно, чтобы она не прилипала навсегда. */
+    function saveRtPlayer(p) {
+        if (!p || !p.pid) return;
+        const old = rtPlayers.get(p.pid);
+        rtPlayers.set(p.pid, {
+            pid: p.pid,
+            name: p.name || (old && old.name) || '',
+            level: p.level || (old && old.level) || 1,
+            x: p.x, z: p.z, ry: p.ry,
+            anim: p.anim || (old && old.anim) || 'idle',
+            emote: old ? old.emote : '',
+            emoteUntil: old ? old.emoteUntil : 0,
+        });
+    }
+
+    /** Отдать РТ-позы в общий presence в формате near: сцена получает один интерфейс независимо от канала. */
+    function feedRt(at) {
+        if (!rtPlayers.size) return;
+        const rows = [];
+        for (const p of rtPlayers.values()) {
+            rows.push([p.pid, p.name, p.level, p.x, p.z, p.ry, p.anim, at <= p.emoteUntil ? p.emote : '', 0]);
+        }
+        rtPresence.applyNear({ ts: Math.floor(at / 1000), players: rows, villages: [] }, at);
     }
 
     // Единый слой ввода (ДЛ-08): слушает только холст, интерфейс поверх мира тапы не пропускает.
@@ -391,10 +428,14 @@ async function boot() {
     loop = createLoop({
         update: (dt) => {
             world.update(dt);
-            // Чужие бобры идут по истории near с задержкой; деревни меняются только с новым пакетом.
-            const nearFrame = presence.advance(Date.now());
+            // Своя позиция в РТ (РТ-04): 5 Гц в движении, реже в покое, во сне и в диалоге. Клиент сам решает, когда слать.
+            if (rt) rt.update({ x: world.heroPos.x, z: world.heroPos.z, ry: world.ctl.yaw, anim: world.beaver.state, speed: world.ctl.moveSpeed, rest: dialog.isOpen });
+            // Чужие бобры: РТ-кадры (now − 250 мс) важнее, PHP-near (now − 8 с) — запасной; деревни только из PHP.
+            const at = Date.now();
+            const phpFrame = presence.advance(at);
+            const nearFrame = mergeFrames(rtPresence.advance(at), phpFrame);
             othersLayer.update(nearFrame, dt);
-            villageLayer.set(nearFrame.villages);
+            villageLayer.set(phpFrame.villages);
             if (chopFlow) chopFlow.update(); if (packFlow) packFlow.update(); if (uprootFlow) uprootFlow.update(); if (buildFlow) buildFlow.update(); if (tutorialFlow) tutorialFlow.update();
         },
         render: (alpha, now) => {
@@ -446,6 +487,8 @@ async function boot() {
             // присутствие (ДЛ-20)
             others: () => othersLayer.info(),
             nearInfo: () => presence.info(Date.now(), world.heroPos),
+            rtInfo: () => (rt ? { ...rt.info, known: rtPlayers.size, presence: rtPresence.info(Date.now(), world.heroPos) } : null),
+            rtEmote: (id) => (rt ? rt.sendEmote(id) : false),
             villagesInfo: () => villageLayer.info(),
             mapInfo: () => mapUi.info(),
             emote: (id) => sendEmote(id),
@@ -499,7 +542,7 @@ async function boot() {
             tutorialSkip: () => tutorialFlow.skip(),
             tutorialRestart: () => tutorialFlow.restart(),
             beaverStateName: () => world.beaver.state,
-            net: { session, get sync() { return sync; }, get queue() { return queue; } },
+            net: { session, get sync() { return sync; }, get rt() { return rt; }, get queue() { return queue; } },
             throwError: (message) => setTimeout(() => { throw new Error(message || 'тестовая ошибка'); }, 0),
         };
     }
@@ -507,6 +550,54 @@ async function boot() {
     // Шаг «сервер» (ДЛ-10): сессия уже открыта; недоступность не фатальна, играем без сохранения.
     let sync = null;
     let queue = null;
+
+    /** Индикатор связи в HUD (РТ-04): 🟢 живой канал, 🟡 только PHP, 🔴 нет связи. */
+    function updateNet() {
+        if (!hud) return;
+        const rtOn = Boolean(rt && rt.status === 'online');
+        const phpOn = Boolean(sync && sync.status === 'online');
+        hud.setNet(rtOn ? 'rt' : phpOn ? 'php' : 'off');
+    }
+
+    /**
+     * Подключить realtime-клиент по блоку из state/sync. Повторный вызов с новым токеном
+     * продлевает вход на том же соединении; при обрыве клиент переподключится сам.
+     */
+    function attachRt(block) {
+        if (!block || !block.url || !block.token) return;
+        if (rt) { rt.setConfig(block); return; }
+        rt = createRtClient({
+            url: block.url,
+            token: block.token,
+            exp: block.exp,
+            isHidden: () => document.hidden,
+            onStatus(st) {
+                updateNet();
+                if (st === 'online') logClient('rt', 'online');
+                else if (st === 'outdated') { notice.show({ text: S.net.rtOutdated, ttlMs: 0 }); logClient('rt', 'outdated'); }
+            },
+            onEnter(p) { saveRtPlayer(p); feedRt(Date.now()); },
+            onLeave(p) { rtPlayers.delete(p.pid); feedRt(Date.now()); },
+            onFrame(frame) { for (const p of frame.players) saveRtPlayer(p); feedRt(Date.now()); },
+            onEmote(p) {
+                const rec = rtPlayers.get(p.pid);
+                if (!rec) return;
+                rec.emote = p.emote;
+                rec.emoteUntil = Date.now() + RT_EMOTE_MS;
+                feedRt(Date.now());
+            },
+            onCorrect(p) { world.teleport(p.x, p.z); notify({ text: S.net.corrected }); },
+            onReceipt(tok) { if (sync) sync.addReceipt(tok); },
+            onError(code, why) {
+                logClient('rt', `error: ${code}${why ? ' ' + why : ''}`);
+                // Токен протух или не подошёл: просим sync выдать свежий (он придёт полем rt).
+                if (code === 'bad_token' || code === 'expired') { if (sync) sync.flush(); }
+            },
+        });
+        rt.start();
+        updateNet();
+    }
+
     if (online) {
         loading.step('server', 'done');
         applyLightState(session.full.state, { hud, inventory, crate: crateFlow, build: buildFlow });
@@ -521,21 +612,33 @@ async function boot() {
                 anim: world.beaver.state,
             }),
             getEmote: () => { const e = pendingEmote; pendingEmote = ''; return e; },
+            getRt: () => rt,
             isHidden: () => document.hidden,
             onState: (st) => { lastEnergy = Number(st.energy); applyLightState(st, { hud, inventory, crate: crateFlow, build: buildFlow }); energyFlow.onState(st); },
             onSaplings: (list) => gardenFlow.setSaplings(list),
             onNear: (near, at) => { presence.applyNear(near, at); mapUi.learn(presence.villages, at); },
             onResults: (results) => { gardenFlow.onResults(results); chopFlow.onResults(results); energyFlow.onResults(results); packFlow.onResults(results); uprootFlow.onResults(results); crateFlow.onResults(results); buildFlow.onResults(results); benchFlow.onResults(results); tutorialFlow.onResults(results); },
             onCorrect: (p) => { world.teleport(p.x, p.z); notify({ text: S.net.corrected }); },
+            onRt: (block) => attachRt(block),
+            onRcp: (list) => {
+                const bad = list.filter((r) => !r || r.ok !== true);
+                if (bad.length) logClient('rt', `receipts rejected: ${bad.map((r) => (r && r.error) || '?').join(',')}`);
+            },
             onStatus: (st, why) => {
                 if (st === 'offline') { notify({ text: why ? S.net.offlineWhy(why) : S.net.offline }); logClient('sync', `offline: ${why ? why.error + ' ' + why.status + ' ' + why.message : '?'}`); }
                 else if (st === 'online' && prevNetStatus === 'offline') notify({ text: S.net.online });
                 else if (st === 'outdated') notice.show({ text: S.net.outdated, ttlMs: 0 });
                 else if (st === 'unauthorized') notice.show({ text: S.net.unauthorized, ttlMs: 0 });
                 prevNetStatus = st;
+                updateNet();
             },
         });
-        document.addEventListener('visibilitychange', () => { if (!document.hidden && sync.running) sync.flush(); });
+        // Начальный токен пришёл с state; дальше sync будет присылать свежий, когда останется меньше 3 минут.
+        if (start && start.rt) attachRt(start.rt);
+        document.addEventListener('visibilitychange', () => {
+            if (rt) rt.setHidden(document.hidden);
+            if (!document.hidden && sync.running) sync.flush();
+        });
         sync.start(3000);
         const villageName = session.full.village && session.full.village.name;
         if (session.full.created) setTimeout(() => notify({ text: villageName ? S.net.welcomeNamed(villageName) : S.net.welcome }), 1500);

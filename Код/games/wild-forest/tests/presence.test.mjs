@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    decodeNear, createPresence, createVillageBook, distanceM,
-    PRESENCE_DELAY_MS, PRESENCE_LOST_MS, PRESENCE_FADE_OUT_MS,
+    decodeNear, createPresence, createVillageBook, distanceM, mergeFrames,
+    PRESENCE_DELAY_MS, PRESENCE_LOST_MS, PRESENCE_FADE_OUT_MS, PRESENCE_EXTRAPOLATE_MS,
 } from '../src/shared/presence.js';
 
 const near = (players = [], villages = [], ts = 100) => ({ ts, players, villages });
@@ -119,4 +119,60 @@ test('distanceM считает метры и переживает пустые �
     assert.equal(distanceM({ x: 0, z: 0 }, { x: 3, z: 4 }), 5);
     assert.equal(distanceM(null, { x: 0, z: 0 }), Infinity);
     assert.equal(PRESENCE_DELAY_MS, 8000);
+});
+
+// РТ-04: кадры двух каналов сливаются по player_id, деревни остаются из PHP.
+const frameOf = (players, villages = [], renderT = 0, extra = {}) => ({
+    renderT, players, villages, counts: { known: players.length, visible: players.length, ...extra },
+});
+const shown = (id, x, z) => ({ id, name: `Бобёр ${id}`, level: 3, x, z, ry: 0, anim: 'walk', emote: '', alpha: 1, ageMs: 10, speed: 1 });
+
+test('mergeFrames: свежий РТ-игрок важнее PHP, чужие из PHP добавляются', () => {
+    const rt = frameOf([shown(1, 10, 10), shown(2, 20, 20)], [], 1000, { rt: 2 });
+    const php = frameOf([shown(1, -10, -10), shown(3, 30, 30)], [{ id: 9, name: 'Деревня', level: 4, x: 100, z: 200, buildings: [] }], 8000, { php: 2 });
+    const merged = mergeFrames(rt, php);
+    const byId = new Map(merged.players.map((p) => [p.id, p]));
+    assert.equal(byId.get(1).x, 10); // позиция РТ, не PHP
+    assert.equal(byId.get(3).x, 30); // игрок только из PHP
+    assert.deepEqual(merged.players.map((p) => p.id), [1, 2, 3]);
+    assert.equal(merged.villages.length, 1); // деревни присылает только PHP
+    assert.deepEqual(merged.counts, { known: 3, visible: 3, rt: 2, php: 2 });
+});
+
+test('mergeFrames: без РТ берётся PHP, без PHP — РТ, пустые кадры безопасны', () => {
+    const php = frameOf([shown(5, 1, 2)], []);
+    assert.equal(mergeFrames(null, php), php);
+    const rt = frameOf([shown(6, 3, 4)], []);
+    const onlyRt = mergeFrames(rt, null);
+    assert.deepEqual(onlyRt.players.map((p) => p.id), [6]);
+    assert.equal(onlyRt.counts.rt, 1);
+    assert.equal(onlyRt.counts.php, 0);
+    const empty = mergeFrames(null, null);
+    assert.deepEqual(empty.players, []);
+    assert.deepEqual(empty.villages, []);
+});
+
+test('РТ-интерполяция: показ на 250 мс назад, движение между кадрами плавное', () => {
+    const p = createPresence({ delayMs: 250, fadeInMs: 0, fadeOutMs: 0 });
+    p.applyNear(near([row(1, 0, 0)], [], 1), 1000);
+    p.applyNear(near([row(1, 10, 0)], [], 2), 2000);
+    // renderT = 2000 − 250 = 1750, между точками 1000 и 2000: 75 % пути.
+    const mid = p.advance(2000).players[0];
+    assert.ok(Math.abs(mid.x - 7.5) < 1e-9, `ожидали 7.5, получили ${mid.x}`);
+    assert.equal(mid.speed, 8); // скорость в кадре ограничена 8 м/с
+    // Ровно через 2 с после второго пакета показываем его точку.
+    assert.ok(Math.abs(p.advance(2250).players[0].x - 10) < 1e-9);
+});
+
+test('РТ-интерполяция: экстраполяция не дальше 500 мс, затем бобёр пропадает через 6 с', () => {
+    const p = createPresence({ delayMs: 250, lostMs: 6000, fadeInMs: 0, fadeOutMs: 0, extrapolateMs: 500 });
+    p.applyNear(near([row(1, 0, 0)], [], 1), 1000);
+    p.applyNear(near([row(1, 10, 0)], [], 2), 2000);
+    // renderT = 2500 − 250 = 2250: 250 мс сверх последней точки (10 м/с) → 12.5.
+    assert.ok(Math.abs(p.advance(2500).players[0].x - 12.5) < 1e-9);
+    // renderT = 3000 − 250 = 2750: просили 750 мс, но потолок 500 мс → 15, а не 17.5.
+    assert.ok(Math.abs(p.advance(3000).players[0].x - 15) < 1e-9);
+    assert.equal(PRESENCE_EXTRAPOLATE_MS, 3000); // у PHP-канала запас больше
+    // 6 с без пакетов: РТ-бобёр убран, хотя PHP-канал ждал бы 20 с.
+    assert.equal(p.advance(8000).players.length, 0);
 });

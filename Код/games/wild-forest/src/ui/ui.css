@@ -43,6 +43,10 @@
 }
 .wf-chip[data-level="heavy"] { border-color: #f2b441; }
 .wf-chip[data-level="full"] { border-color: var(--danger); border-style: dashed; }
+.wf-chip[data-level="rt"] { border-color: #6bd16f; }
+.wf-chip[data-level="php"] { border-color: #f2b441; }
+.wf-chip[data-level="off"] { border-color: var(--danger); }
+.wf-chip#wfChipNet { font-variant-numeric: tabular-nums; }
 .wf-hud[data-night="1"] .wf-chip { background: rgba(8, 14, 30, 0.7); }
 @keyframes wf-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
 

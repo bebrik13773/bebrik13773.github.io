@@ -249,6 +249,34 @@ export function createPresence({
 }
 
 /**
+ * Слить кадры двух каналов: игроки из primary (РТ, свежие) важнее, деревни берём из fallback (PHP):
+ * их присылает только sync. Игроки без пары в primary добавляются из fallback, поэтому при обрыве РТ
+ * чужие не пропадают, а продолжают идти медленным путём.
+ */
+export function mergeFrames(primary, fallback) {
+    const a = primary && Array.isArray(primary.players) ? primary : null;
+    const b = fallback && Array.isArray(fallback.players) ? fallback : null;
+    if (!a) {
+        return b || { renderT: 0, players: [], villages: [], counts: { known: 0, visible: 0, rt: 0, php: 0 } };
+    }
+    if (!b) return { ...a, counts: { ...(a.counts || {}), rt: a.players.length, php: 0 } };
+    const seen = new Set(a.players.map((p) => p.id));
+    const players = a.players.concat(b.players.filter((p) => !seen.has(p.id)));
+    players.sort((x, y) => x.id - y.id);
+    return {
+        renderT: Math.max(Number(a.renderT) || 0, Number(b.renderT) || 0),
+        players,
+        villages: Array.isArray(b.villages) ? b.villages : [],
+        counts: {
+            known: players.length,
+            visible: players.length,
+            rt: a.players.length,
+            php: b.players.length,
+        },
+    };
+}
+
+/**
  * Запомненные чужие деревни для карты: увиденные в near (ближе 500 м) остаются, пока их не вытеснят новые.
  * storage — localStorage или совместимый объект; в тестах можно передать заглушку.
  */

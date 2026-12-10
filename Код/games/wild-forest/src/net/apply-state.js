@@ -47,6 +47,21 @@ export function startFromState(full) {
         uprooted: Array.isArray(full.uprooted) ? full.uprooted.map(String) : [],
         drops: Array.isArray(full.drops) ? full.drops : [],
         saplings: Array.isArray(full.saplings) ? full.saplings : [],
+        rt: normalizeRt(full.rt),
+    };
+}
+
+/** Блок realtime из state/sync: { token, exp, url, proto } или null. */
+export function normalizeRt(rt) {
+    if (!rt || typeof rt !== 'object') return null;
+    const token = typeof rt.token === 'string' ? rt.token : '';
+    const url = typeof rt.url === 'string' ? rt.url : '';
+    if (!token || !url) return null;
+    return {
+        token,
+        url,
+        exp: Math.max(0, Math.trunc(Number(rt.exp)) || 0),
+        proto: Math.max(0, Math.trunc(Number(rt.proto)) || 0),
     };
 }
 

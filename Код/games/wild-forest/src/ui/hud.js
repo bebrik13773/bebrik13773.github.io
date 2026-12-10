@@ -21,6 +21,7 @@ export function createHud({ onAction = () => {}, onSlot = () => {}, serverNow = 
         clockIcon: $('wfClockIcon'), clockText: $('wfClockText'),
         seasonIcon: $('wfSeasonIcon'), seasonText: $('wfSeasonText'),
         weather: $('wfChipWeather'), weatherIcon: $('wfWeatherIcon'), weatherText: $('wfWeatherText'),
+        net: $('wfChipNet'), netIcon: $('wfNetIcon'), netText: $('wfNetText'),
     };
 
     // Последние показанные значения: сравниваем, прежде чем трогать DOM.
@@ -32,7 +33,7 @@ export function createHud({ onAction = () => {}, onSlot = () => {}, serverNow = 
         return true;
     }
 
-    const state = { energy: 100, energyMax: 100, sleeping: false, packKg: 0, packCap: 40, coins: 0, weather: null };
+    const state = { energy: 100, energyMax: 100, sleeping: false, packKg: 0, packCap: 40, coins: 0, weather: null, net: 'off' };
     const warned = { energy: 'ok', pack: 'ok' };
     let warnHandler = () => {};
     let selected = 0;
@@ -93,6 +94,17 @@ export function createHud({ onAction = () => {}, onSlot = () => {}, serverNow = 
                 els.weatherIcon.textContent = info.icon;
                 els.weatherText.textContent = info.label;
             }
+        });
+    }
+
+    // Индикатор связи (РТ-04): 🟢 живой канал, 🟡 только PHP, 🔴 нет связи. Игра не блокируется.
+    function paintNet() {
+        const level = state.net === 'rt' || state.net === 'php' ? state.net : 'off';
+        put('net', level, (v) => {
+            els.net.dataset.level = v;
+            els.netIcon.textContent = v === 'rt' ? '🟢' : v === 'php' ? '🟡' : '🔴';
+            els.netText.textContent = S.hud.net[v] || S.hud.net.off;
+            els.net.title = S.hud.netTitle[v] || S.hud.netTitle.off;
         });
     }
 
@@ -169,7 +181,7 @@ export function createHud({ onAction = () => {}, onSlot = () => {}, serverNow = 
         }
     });
 
-    paintEnergy(); paintPack(); paintCoins(); paintWeather(); paintClock(); paintHotbar();
+    paintEnergy(); paintPack(); paintCoins(); paintWeather(); paintClock(); paintNet(); paintHotbar();
 
     return {
         show() { root.hidden = false; quick.hidden = false; hotbar.hidden = false; },
@@ -177,7 +189,12 @@ export function createHud({ onAction = () => {}, onSlot = () => {}, serverNow = 
         /** Обновить значения HUD (частично). Рисуется только то, что изменилось. */
         set(patch) {
             Object.assign(state, patch);
-            paintEnergy(); paintPack(); paintCoins(); paintWeather();
+            paintEnergy(); paintPack(); paintCoins(); paintWeather(); paintNet();
+        },
+        /** Уровень связи: 'rt' (живой канал), 'php' (только sync) или 'off'. */
+        setNet(level) {
+            state.net = level === 'rt' || level === 'php' ? level : 'off';
+            paintNet();
         },
         /** Вызывается из главного цикла: часы и сезон перерисовываются не чаще раза в секунду. */
         tick(nowMs) {

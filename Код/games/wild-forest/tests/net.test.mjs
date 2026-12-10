@@ -32,20 +32,25 @@ test('очередь: лимит пакета и порядок', () => {
 function harness(responses, opts = {}) {
     const timers = [];
     const calls = [];
-    const events = { state: [], correct: [], status: [], near: [] };
+    const events = { state: [], correct: [], status: [], near: [], rt: [], rcp: [] };
     const queue = createActionQueue(0);
+    const rt = opts.rt;
     const sync = createSync({
         call: async (name, opts) => { calls.push({ name, body: opts.body }); const r = responses.shift(); return typeof r === 'function' ? r(opts) : r; },
         queue,
         getPos: () => ({ x: 1, z: 2, ry: 0 }),
         getEmote: opts.getEmote,
+        getRt: () => (typeof rt === 'function' ? rt() : rt),
         onState: (s) => events.state.push(s),
         onCorrect: (p) => events.correct.push(p),
         onNear: (n, at) => events.near.push({ near: n, at }),
+        onRt: (b) => events.rt.push(b),
+        onRcp: (l) => events.rcp.push(l),
         onStatus: (s) => events.status.push(s),
         setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
         clearTimer: () => {},
         now: () => 1000,
+        ...(opts.sync || {}),
     });
     return { sync, queue, timers, calls, events };
 }
@@ -113,6 +118,45 @@ test('sync: rate_limited ждёт retry_ms, unauthorized останавлива�
     await h.sync.flush();
     assert.equal(h.sync.running, false);
     assert.equal(h.sync.status, 'unauthorized');
+});
+
+test('sync: при живом РТ шлёт rt_exp и квитанции, PHP реже 20 с (РТ-04)', async () => {
+    const fresh = { token: 'fresh', exp: 999, url: 'wss://rt.example/', proto: 1 };
+    const h = harness([ok({ next_sync_ms: 8000, rt: fresh, rcp: [{ rid: 'r1', ok: true }] })], { rt: { status: 'online', exp: 12345 } });
+    h.sync.addReceipt('token-a');
+    h.sync.addReceipt('token-b');
+    h.sync.start();
+    await h.sync.flush();
+    assert.equal(h.calls[0].body.rt_exp, 12345);
+    assert.deepEqual(h.calls[0].body.receipts, ['token-a', 'token-b']);
+    assert.equal(h.sync.nextMs, 20000); // 8 с от сервера подняты до 20 с
+    assert.deepEqual(h.events.rt, [fresh]);
+    assert.deepEqual(h.events.rcp[0], [{ rid: 'r1', ok: true }]);
+    assert.equal(h.sync.receipts, 0);
+});
+
+test('sync: без РТ частота прежняя и rt_exp не отправляется', async () => {
+    const h = harness([ok({ next_sync_ms: 8000 })], { rt: { status: 'off', exp: 0 } });
+    h.sync.start();
+    await h.sync.flush();
+    assert.equal(h.calls[0].body.rt_exp, undefined);
+    assert.equal(h.sync.nextMs, 8000);
+    assert.equal(h.sync.addReceipt(''), false);
+    assert.equal(h.sync.addReceipt('x'.repeat(5000)), false);
+});
+
+test('sync: квитанции переживают сбой, уходят по 5 и не теряются', async () => {
+    const fail = { ok: false, error: 'network' };
+    const h = harness([fail, ok({ next_sync_ms: 60000 })], { rt: { status: 'online', exp: 1 } });
+    for (let i = 0; i < 7; i += 1) h.sync.addReceipt(`r${i}`);
+    h.sync.start();
+    await h.sync.flush();
+    assert.equal(h.sync.receipts, 7);
+    assert.deepEqual(h.calls[0].body.receipts, ['r0', 'r1', 'r2', 'r3', 'r4']);
+    await h.sync.flush();
+    assert.deepEqual(h.calls[1].body.receipts, ['r0', 'r1', 'r2', 'r3', 'r4']); // повтор после сбоя
+    assert.equal(h.sync.receipts, 2);
+    assert.equal(h.sync.nextMs, 60000); // фон/простой сервера важнее 20 с
 });
 
 const full = { pos: { x: 10, z: -20, ry: 0 }, clearings: [{ x: 10, z: -20, r: 12 }], pond: { x: 30, z: -20, r: 5 }, state: { energy: 100 } };

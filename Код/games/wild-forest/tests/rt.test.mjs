@@ -12,6 +12,12 @@ test('клиентский rt-proto.js — побайтная копия realtim
   assert.equal(a, b, 'скопируй: cp realtime/lib/proto.js Код/games/wild-forest/src/shared/rt-proto.js');
 });
 
+test('клиентский rt-snapshot.js — побайтная копия realtime/lib/snapshot.js', () => {
+  const a = read('../src/shared/rt-snapshot.js');
+  const b = read('../../../../realtime/lib/snapshot.js');
+  assert.equal(a, b, 'скопируй: cp realtime/lib/snapshot.js Код/games/wild-forest/src/shared/rt-snapshot.js');
+});
+
 test('группа rt в config.php совпадает с LIMITS протокола', () => {
   const cfg = read('../../../api/forest/config.php');
   const block = cfg.match(/'rt' => \[([\s\S]*?)\n    \],/);
