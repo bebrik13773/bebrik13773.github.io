@@ -36,6 +36,11 @@ import { createGardenUi } from './ui/garden-ui.js';
 import { createGardenFlow } from './world/garden-flow.js';
 import { createTutorHint } from './ui/tutor-hint.js';
 import { createTutorialFlow } from './world/tutorial-flow.js';
+import { createPresence } from './shared/presence.js';
+import { createOthers } from './entities/others.js';
+import { createOtherVillages } from './world/other-villages.js';
+import { createMapUi } from './ui/map.js';
+import { createEmoteUi } from './ui/emote.js';
 import { S } from './ui/strings.ru.js';
 
 window.__wfBooted = true;
@@ -152,6 +157,30 @@ async function boot() {
     }
     loading.step('world');
 
+    // Присутствие (ДЛ-20): чужие бобры и деревни, карта и эмоции. Сеть приносит near, сцена только показывает.
+    const presence = createPresence();
+    const othersLayer = createOthers({ scene: world.scene, groundY: world.groundY, getHero: () => world.heroPos });
+    const villageLayer = createOtherVillages({ scene: world.scene, groundY: world.groundY });
+    const ownVillage = start && start.spawn
+        ? { x: Number(start.spawn.x), z: Number(start.spawn.z), name: (start.village && start.village.name) || S.map.ownVillage }
+        : null;
+    const mapUi = createMapUi({
+        getPos: () => world.heroPos,
+        getYaw: () => world.ctl.yaw,
+        getVillage: () => ownVillage,
+    });
+    let pendingEmote = '';
+    let lastEmoteAt = 0;
+    const emoteUi = createEmoteUi({ onPick: (id) => sendEmote(id) });
+    function sendEmote(id) {
+        if (!online || !sync) { notice.show({ text: S.emote.offline, ttlMs: 2400 }); return; }
+        const at = Date.now();
+        if (at - lastEmoteAt < 5000) { notice.show({ text: S.emote.cooldown, ttlMs: 1500 }); return; }
+        lastEmoteAt = at;
+        pendingEmote = String(id || '');
+        sync.flush();
+    }
+
     // Единый слой ввода (ДЛ-08): слушает только холст, интерфейс поверх мира тапы не пропускает.
     installInput({
         host: stage,
@@ -195,6 +224,8 @@ async function boot() {
         onAction(id) {
             if (id === 'backpack') { settings.close(); notifyCenter.close(); inventory.toggle(); }
             else if (id === 'build') { if (buildFlow && online) { settings.close(); notifyCenter.close(); inventory.close && inventory.close(); buildFlow.openCatalog(); } else notify({ text: S.build.errors.offline }); }
+            else if (id === 'map') { settings.close(); notifyCenter.close(); inventory.close && inventory.close(); emoteUi.close(); mapUi.toggle(); }
+            else if (id === 'emote') { settings.close(); notifyCenter.close(); inventory.close && inventory.close(); mapUi.close(); emoteUi.toggle(); }
             else if (id === 'helpers') notify({ text: S.hud.soon.helpers });
         },
         onSlot: () => { /* выбор инструмента в руку подключится вместе с рубкой (ДЛ-11) */ },
@@ -329,6 +360,7 @@ async function boot() {
         const preset = getPreset(next);
         host.apply(preset);
         world.applyQuality(preset);
+        villageLayer.refresh(); // высоты чужих деревень зависят от сетки рельефа
         world.resize(window.innerWidth, window.innerHeight);
         fps.cancelProbe(); // человек сам выбрал качество, автоподсказка не нужна
     });
@@ -357,7 +389,14 @@ async function boot() {
     const debug = isDebugMode() ? createDebugPanel() : null;
 
     loop = createLoop({
-        update: (dt) => { world.update(dt); if (chopFlow) chopFlow.update(); if (packFlow) packFlow.update(); if (uprootFlow) uprootFlow.update(); if (buildFlow) buildFlow.update(); if (tutorialFlow) tutorialFlow.update(); },
+        update: (dt) => {
+            world.update(dt);
+            // Чужие бобры идут по истории near с задержкой; деревни меняются только с новым пакетом.
+            const nearFrame = presence.advance(Date.now());
+            othersLayer.update(nearFrame, dt);
+            villageLayer.set(nearFrame.villages);
+            if (chopFlow) chopFlow.update(); if (packFlow) packFlow.update(); if (uprootFlow) uprootFlow.update(); if (buildFlow) buildFlow.update(); if (tutorialFlow) tutorialFlow.update();
+        },
         render: (alpha, now) => {
             world.render(host.renderer, alpha);
             fps.tick(now);
@@ -404,6 +443,12 @@ async function boot() {
             pumpAll: () => { let n = 0; while (world.chunks.pending > 0 && n < 400) { world.chunks.pump(1000); n += 1; } return world.chunks.loaded; },
             groundY: (x, z) => world.groundY(x, z),
             beaver: () => world.beaver.info(),
+            // присутствие (ДЛ-20)
+            others: () => othersLayer.info(),
+            nearInfo: () => presence.info(Date.now(), world.heroPos),
+            villagesInfo: () => villageLayer.info(),
+            mapInfo: () => mapUi.info(),
+            emote: (id) => sendEmote(id),
             beaverState: (name, opts) => world.setBeaverState(name, opts),
             beaverGear: (gear) => world.beaver.setGear(gear),
             beaverSkin: (skin) => world.beaver.setSkin(skin),
@@ -469,10 +514,17 @@ async function boot() {
         sync = createSync({
             call: apiCall,
             queue,
-            getPos: () => ({ x: Math.round(world.heroPos.x * 100) / 100, z: Math.round(world.heroPos.z * 100) / 100, ry: Math.round(world.ctl.yaw * 100) / 100 }),
+            getPos: () => ({
+                x: Math.round(world.heroPos.x * 100) / 100,
+                z: Math.round(world.heroPos.z * 100) / 100,
+                ry: Math.round(world.ctl.yaw * 100) / 100,
+                anim: world.beaver.state,
+            }),
+            getEmote: () => { const e = pendingEmote; pendingEmote = ''; return e; },
             isHidden: () => document.hidden,
             onState: (st) => { lastEnergy = Number(st.energy); applyLightState(st, { hud, inventory, crate: crateFlow, build: buildFlow }); energyFlow.onState(st); },
             onSaplings: (list) => gardenFlow.setSaplings(list),
+            onNear: (near, at) => { presence.applyNear(near, at); mapUi.learn(presence.villages, at); },
             onResults: (results) => { gardenFlow.onResults(results); chopFlow.onResults(results); energyFlow.onResults(results); packFlow.onResults(results); uprootFlow.onResults(results); crateFlow.onResults(results); buildFlow.onResults(results); benchFlow.onResults(results); tutorialFlow.onResults(results); },
             onCorrect: (p) => { world.teleport(p.x, p.z); notify({ text: S.net.corrected }); },
             onStatus: (st, why) => {

@@ -469,6 +469,10 @@ return [
         'block_seconds'         => 600,
         'presence_ttl_s'        => 120,
         'presence_radius_m'     => 150, 'presence_max' => 20,
+        'presence_cell_m'       => 128,  // ячейка сетки интереса присутствия (ДЛ-20)
+        'presence_villages_max' => 10,   // чужих деревень в одном near
+        'presence_village_buildings_max' => 8, // построек на чужую деревню
+        'presence_cleanup_chance' => 20, // чистка старых записей в среднем раз в N sync
         'villages_radius_m'     => 500,
         'changes_per_sync'      => 200,
         'chat_max_len'          => 300,

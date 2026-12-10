@@ -235,8 +235,36 @@
 .wf-sound { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; margin-bottom: 8px; font-size: 14px; }
 .wf-sound input[type="range"] { grid-column: 1 / -1; width: 100%; min-height: 32px; accent-color: var(--accent); }
 
+/* Карта мира (ДЛ-20) */
+.wf-map-sheet { z-index: 15; }
+.wf-map-box { width: min(560px, 100%); }
+.wf-map-canvas { display: block; width: 100%; height: min(64vh, 460px); min-height: 240px; border: 1px solid var(--line); border-radius: 14px; background: #0c1810; touch-action: manipulation; }
+.wf-map-legend { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+.wf-map-empty { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+
+/* Эмоции (ДЛ-20): маленькая панель над хотбаром */
+.wf-emote {
+    position: fixed;
+    left: 50%;
+    bottom: calc(var(--hotbar-h) + 14px + var(--sab));
+    transform: translate(-50%, 8px);
+    z-index: 16;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 0.16s ease-out, transform 0.16s ease-out, visibility 0.16s;
+}
+.wf-emote.is-open { visibility: visible; opacity: 1; transform: translate(-50%, 0); }
+.wf-emote-box { width: min(320px, calc(100vw - 24px)); padding: 10px; border: 1px solid var(--line); border-radius: 16px; background: rgba(20, 44, 30, 0.98); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); }
+.wf-emote-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 15px; }
+.wf-emote-head .wf-iconbtn { width: 38px; height: 38px; }
+.wf-emote-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.wf-emote-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 64px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); font-size: 26px; cursor: pointer; }
+.wf-emote-btn small { font-size: 11px; color: var(--muted); }
+.wf-emote-btn:active { transform: scale(0.95); }
+
 @media (prefers-reduced-motion: reduce) {
     .wf-energy[data-level="critical"], .wf-toast { animation: none; }
+    .wf-emote { transition: none; }
 }
 
 /* Шкала прочности дерева (ДЛ-11) */

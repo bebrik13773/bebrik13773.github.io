@@ -14,6 +14,7 @@ require_once __DIR__ . '/lib/build.php';
 require_once __DIR__ . '/lib/upgrades.php';
 require_once __DIR__ . '/lib/garden.php';
 require_once __DIR__ . '/lib/rt.php';
+require_once __DIR__ . '/lib/presence.php';
 
 header('Cache-Control: no-store');
 header('X-Robots-Tag: noindex, nofollow');
@@ -189,6 +190,12 @@ try {
         $row['pos_x'] = $newX;
         $row['pos_z'] = $newZ;
 
+        // Присутствие (ДЛ-20): сон сильнее присланной анимации, эмоция одноразовая и приходит отдельно.
+        $posAnim = isset($in['pos']) && is_array($in['pos']) ? ($in['pos']['anim'] ?? '') : '';
+        $anim = !empty($stats['sleep']) ? 'sleep' : wf_presence_anim($posAnim);
+        $emote = wf_presence_emote($in['emote'] ?? '');
+        wf_presence_touch($conn, $playerId, $newX, $newZ, $newRy, $anim, $emote, $now);
+
         return ['row' => $row, 'results' => $results, 'correct' => $correct, 'idle' => $idle];
     });
     $row = $out['row'];
@@ -207,6 +214,12 @@ try {
     ];
     // Сад (ДЛ-19): саженцы с пересчитанным ростом (один запрос; пусто, если ничего не посажено).
     $payload['saplings'] = wf_garden_list_out(wf_garden_load($conn, $playerId, $now), $now, (int) $row['axe_lvl']);
+    // Присутствие (ДЛ-20): ближайшие игроки и чужие деревни. Чистка старых записей — изредка, не каждый sync.
+    $cleanupChance = max(1, (int) forest_config('limits.presence_cleanup_chance'));
+    if (mt_rand(1, $cleanupChance) === 1) {
+        wf_presence_cleanup($conn, $now);
+    }
+    $payload['near'] = wf_presence_near($conn, $row, $now);
     // Realtime (РТ-02): квитанции от РТ (идемпотентно по rid) и новый токен входа, когда осталось меньше 3 минут.
     // Токен выдаётся только если клиент прислал rt_exp (срок своего токена, 0 — токена нет).
     if (isset($in['receipts']) && is_array($in['receipts'])) {

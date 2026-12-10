@@ -7,6 +7,7 @@
 require_once dirname(__DIR__) . '/api/forest/lib/common.php';
 require_once dirname(__DIR__) . '/api/forest/lib/player.php';
 require_once dirname(__DIR__) . '/api/forest/lib/sync.php';
+require_once dirname(__DIR__) . '/api/forest/lib/presence.php';
 
 header('Content-Type: text/html; charset=utf-8');
 header('X-Robots-Tag: noindex, nofollow');
@@ -1209,6 +1210,92 @@ wf_st_test($results, 'Realtime: токен для ручной проверки 
     $token = wf_rt_make_token($cfg['alg'], $cfg['sign_kid'], $cfg['sign_key'], 'selftest', 0, [], time(), (int) forest_config('rt.token_ttl_s'));
     $text = (string) $token;
     return [$text, $text];
+});
+
+wf_st_test($results, 'Присутствие: сетка 128 м, 9 ячеек и границы мира', function () {
+    $center = wf_presence_cell(0, 0);
+    $cells = wf_presence_cells_around(0, 0);
+    $bad = [];
+    if ($center !== (1024 * 2048) + 1024) { $bad[] = 'центр ' . $center; }
+    if (count($cells) !== 9 || count(array_unique($cells)) !== 9) { $bad[] = 'ячеек ' . count(array_unique($cells)); }
+    if (!in_array($center, $cells, true)) { $bad[] = 'нет центра'; }
+    if (wf_presence_cell(-1, -1) !== ((1023 * 2048) + 1023)) { $bad[] = 'минус'; }
+    return ['0 расхождений', count($bad) ? implode(', ', $bad) : '0 расхождений'];
+});
+wf_st_test($results, 'Присутствие: анимации и эмоции из белого списка', function () {
+    $bad = [];
+    if (wf_presence_anim(' WALK ') !== 'walk') { $bad[] = 'анимация'; }
+    if (wf_presence_anim('нет такой') !== 'idle') { $bad[] = 'чужая анимация'; }
+    if (wf_presence_emote('WAVE') !== 'wave') { $bad[] = 'эмоция'; }
+    if (wf_presence_emote('нет такой') !== '') { $bad[] = 'чужая эмоция'; }
+    return ['0 расхождений', count($bad) ? implode(', ', $bad) : '0 расхождений'];
+});
+wf_st_test($results, 'Присутствие: устаревшие записи (старше TTL) не свежие', function () {
+    $now = time();
+    $ttl = (int) forest_config('limits.presence_ttl_s');
+    $bad = [];
+    if (!wf_presence_fresh($now - $ttl + 1, $now)) { $bad[] = 'свежая'; }
+    if (wf_presence_fresh($now - $ttl - 1, $now)) { $bad[] = 'старая'; }
+    if (wf_presence_fresh(0, $now)) { $bad[] = 'нулевая'; }
+    return ['0 расхождений', count($bad) ? implode(', ', $bad) : '0 расхождений'];
+});
+wf_st_test($results, 'Присутствие: компактные записи игрока и деревни', function () {
+    $now = time();
+    $lvl = (int) wf_level_from_xp(0)['level'];
+    $p = wf_presence_pack_player([
+        'player_id' => 5, 'village_name' => 'Тест', 'xp' => 0,
+        'x' => 1.24, 'z' => -2.36, 'ry' => 1.234, 'anim' => 'walk', 'emote' => 'wave', 'ts' => $now - 7,
+    ], $now);
+    $wantP = [5, 'Тест', $lvl, 1.2, -2.4, 1.23, 'walk', 'wave', 7];
+    $v = wf_presence_pack_village(
+        ['player_id' => 6, 'village_name' => 'Деревня', 'xp' => 0],
+        [['type' => 'house', 'x' => 101.5, 'z' => 198.0, 'rot' => 90, 'level' => 2]],
+        100.0, 200.0
+    );
+    $wantV = [6, 'Деревня', $lvl, 100.0, 200.0, [['house', 1.5, -2.0, 90, 2]]];
+    return [json_encode([$wantP, $wantV]), json_encode([$p, $v])];
+});
+wf_st_test($results, 'Присутствие: запись, near и чистка на тестовых игроках', function () use ($conn) {
+    $a = 2147000010;
+    $b = 2147000011;
+    $now = time();
+    $clean = function () use ($conn, $a, $b) {
+        $ids = $a . ',' . $b;
+        $conn->query('DELETE FROM `forest_presence` WHERE `player_id` IN (' . $ids . ')');
+        $conn->query('DELETE FROM `forest_players` WHERE `player_id` IN (' . $ids . ')');
+    };
+    $clean();
+    try {
+        $stmt = $conn->prepare('INSERT INTO `forest_players` (`player_id`, `village_name`, `spawn_x`, `spawn_z`, `pos_x`, `pos_z`, `xp`, `created_at`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+        if (!$stmt) { throw new RuntimeException('нет подготовки игроков'); }
+        $nameA = 'Тест А';
+        $nameB = 'Тест Б';
+        $xa = 10.0; $za = 20.0; $xb = 40.0; $zb = 50.0; $xp = 0;
+        $stmt->bind_param('isddddii', $a, $nameA, $xa, $za, $xa, $za, $xp, $now);
+        $stmt->execute();
+        $stmt->bind_param('isddddii', $b, $nameB, $xb, $zb, $xb, $zb, $xp, $now);
+        $stmt->execute();
+        $stmt->close();
+        wf_presence_touch($conn, $b, 41.0, 51.0, 0.5, 'walk', 'wave', $now);
+        $row = wf_player_row($conn, $a);
+        $near = wf_presence_near($conn, $row, $now);
+        $bad = [];
+        if (count($near['players']) !== 1) { $bad[] = 'игроков ' . count($near['players']); }
+        else {
+            $p = $near['players'][0];
+            if ((int) $p[0] !== $b) { $bad[] = 'чужой id'; }
+            if ($p[6] !== 'walk' || $p[7] !== 'wave') { $bad[] = 'анимация/эмоция'; }
+        }
+        if (count($near['villages']) !== 1) { $bad[] = 'деревень ' . count($near['villages']); }
+        elseif ($near['villages'][0][1] !== $nameB) { $bad[] = 'имя деревни'; }
+        $conn->query('UPDATE `forest_presence` SET `ts` = ' . ($now - 1000) . ' WHERE `player_id` = ' . $b);
+        $removed = wf_presence_cleanup($conn, $now);
+        $left = (int) $conn->query('SELECT COUNT(*) FROM `forest_presence` WHERE `player_id` = ' . $b)->fetch_row()[0];
+        if ($removed < 1 || $left !== 0) { $bad[] = 'чистка ' . $removed . '/' . $left; }
+        return ['0 расхождений', count($bad) ? implode(', ', $bad) : '0 расхождений'];
+    } finally {
+        $clean();
+    }
 });
 
 wf_st_test($results, 'Мир: время сверки векторов, секунд' . ($wfQuick ? ' (режим quick)' : ' (полный прогон)'), function () use ($wfStarted) {

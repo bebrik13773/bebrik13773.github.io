@@ -29,17 +29,19 @@ test('очередь: лимит пакета и порядок', () => {
     assert.deepEqual(q.take().map((x) => x.a), [4, 5]);
 });
 
-function harness(responses) {
+function harness(responses, opts = {}) {
     const timers = [];
     const calls = [];
-    const events = { state: [], correct: [], status: [] };
+    const events = { state: [], correct: [], status: [], near: [] };
     const queue = createActionQueue(0);
     const sync = createSync({
         call: async (name, opts) => { calls.push({ name, body: opts.body }); const r = responses.shift(); return typeof r === 'function' ? r(opts) : r; },
         queue,
         getPos: () => ({ x: 1, z: 2, ry: 0 }),
+        getEmote: opts.getEmote,
         onState: (s) => events.state.push(s),
         onCorrect: (p) => events.correct.push(p),
+        onNear: (n, at) => events.near.push({ near: n, at }),
         onStatus: (s) => events.status.push(s),
         setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
         clearTimer: () => {},
@@ -61,6 +63,21 @@ test('sync: отправляет позицию, применяет состоя
     assert.equal(h.timers.at(-1).ms, 15000);
     assert.equal(h.sync.status, 'online');
     assert.equal(h.sync.offsetMs, 500);
+});
+
+test('sync: анимация в позиции, одноразовая эмоция и блок near (ДЛ-20)', async () => {
+    const emotes = ['wave', ''];
+    const near = { ts: 100, players: [[7, 'Сосед', 3, 4, 5, 0.5, 'walk', 'wave', 2]], villages: [] };
+    const h = harness([ok({ near }), ok({ near: null })], { getEmote: () => emotes.shift() });
+    h.sync.start();
+    await h.sync.flush();
+    assert.equal(h.calls[0].body.emote, 'wave');
+    assert.deepEqual(h.calls[0].body.pos, { x: 1, z: 2, ry: 0 }); // anim добавляет main.js
+    assert.equal(h.events.near.length, 1);
+    assert.equal(h.events.near[0].near.players.length, 1);
+    await h.sync.flush();
+    assert.equal(h.calls[1].body.emote, '');
+    assert.equal(h.events.near.length, 1); // near=null не доходит
 });
 
 test('sync: correct_pos доходит до клиента, результаты снимают действия с очереди', async () => {

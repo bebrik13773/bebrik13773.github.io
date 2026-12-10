@@ -11,6 +11,8 @@ export const S = Object.freeze({
         backpack: 'Рюкзак',
         build: 'Строить',
         helpers: 'Помощники',
+        map: 'Карта',
+        emote: 'Эмоции',
         bell: 'Уведомления',
         hotbar: 'Быстрые слоты',
         slotEmpty: 'Пустой слот',
@@ -315,6 +317,19 @@ export const S = Object.freeze({
         corrected: 'Сервер вернул тебя на прежнее место.',
         welcome: 'Ты на своей поляне. Рядом пруд с плотиной.',
         welcomeNamed: (name) => `Ты в деревне «${name}». Рядом пруд с плотиной.`,
+    }),
+    map: Object.freeze({
+        title: '🗺️ Карта',
+        close: 'Закрыть',
+        ownVillage: 'Своя деревня',
+        empty: 'Пока известна только своя деревня. Чужие появятся, когда подойдёшь к ним ближе 500 м.',
+        legend: (n, step, nearest) => `Известных деревень: ${n}${nearest !== null ? ` · ближайшая ${nearest} м` : ''} · клетка ${step} м`,
+    }),
+    emote: Object.freeze({
+        title: 'Эмоция',
+        offline: 'Эмоции доступны с сохранением: войди в аккаунт в кликере.',
+        cooldown: 'Подожди немного: эмоция уже улетела.',
+        names: Object.freeze({ wave: 'Привет', axe: 'Топор', heart: 'Сердце', fire: 'Огонь', shake: 'Не надо', laugh: 'Смех' }),
     }),
     tutorial: Object.freeze({
         mentor: 'Седой Дуб',

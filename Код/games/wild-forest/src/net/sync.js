@@ -1,6 +1,6 @@
 // Цикл sync (ДЛ-10): раз в next_sync_ms отправляет позицию и накопленные действия, применяет ответ сервера.
 // Зависимости (вызов API, таймер, часы) передаются снаружи, поэтому логика проверяется без браузера.
-export function createSync({ call, queue, getPos, onState, onCorrect, onResults, onSaplings, onStatus, setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now(), isHidden = () => false, baseMs = 8000, maxBackoffMs = 30000 }) {
+export function createSync({ call, queue, getPos, getEmote = () => '', onState, onCorrect, onResults, onSaplings, onNear, onStatus, setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now(), isHidden = () => false, baseMs = 8000, maxBackoffMs = 30000 }) {
     let seq = 0;
     let timer = 0;
     let running = false;
@@ -21,9 +21,10 @@ export function createSync({ call, queue, getPos, onState, onCorrect, onResults,
         busy = true;
         seq += 1;
         const pos = getPos();
+        const emote = getEmote();
         const actions = queue.take();
         const sentAt = now();
-        const res = await call('sync', { method: 'POST', body: { seq, client_ts: sentAt, pos, actions, background: isHidden() } });
+        const res = await call('sync', { method: 'POST', body: { seq, client_ts: sentAt, pos, actions, emote: emote || '', background: isHidden() } });
         busy = false;
         if (!running) return;
         if (res.ok) {
@@ -38,6 +39,7 @@ export function createSync({ call, queue, getPos, onState, onCorrect, onResults,
             }
             if (d.state && onState) onState(d.state);
             if (Array.isArray(d.saplings) && onSaplings) onSaplings(d.saplings);
+            if (d.near && onNear) onNear(d.near, now());
             if (d.correct_pos && onCorrect) onCorrect(d.correct_pos);
             if (d.results && d.results.length && onResults) onResults(d.results);
             nextMs = Math.max(2000, Number(d.next_sync_ms) || baseMs);
