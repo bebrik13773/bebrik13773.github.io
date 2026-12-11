@@ -8,6 +8,7 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && @realpath((string) $_SERVER['SCRIPT_FI
  * Сервер главный: позиция, энергия, монеты, рюкзак и поляна хранятся и проверяются здесь.
  */
 require_once __DIR__ . '/common.php';
+require_once __DIR__ . '/world.php';
 require_once __DIR__ . '/formulas.php';
 require_once __DIR__ . '/spawn.php';
 require_once __DIR__ . '/pack_weight.php';
@@ -352,7 +353,9 @@ function wf_player_full_state($conn, array $row): array
         'tutorial_step' => (int) $row['tutorial_step'],
         'last_a' => (int) (wf_player_stats($row)['last_a'] ?? 0),
         'spawn' => ['x' => (float) $row['spawn_x'], 'z' => (float) $row['spawn_z']], // центр поляны: от него считается дальность стройки (ДЛ-16)
-        'clearings' => $records['clearings'],
+        // Общий мир (ДЛ-21): поляны всех игроков рядом, а не только свои. Поток изменений начинается с changes_cursor.
+        'clearings' => wf_world_clearings_near($conn, $row),
+        'changes_cursor' => wf_world_cursor($conn),
         'pond' => $records['pond'],
         'felled' => $near['felled'],
         'uprooted' => $near['uprooted'],

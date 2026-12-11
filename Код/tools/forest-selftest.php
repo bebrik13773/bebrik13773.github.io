@@ -1298,6 +1298,113 @@ wf_st_test($results, 'Присутствие: запись, near и чистка
     }
 });
 
+wf_st_test($results, 'Мир (ДЛ-21): рамка чанков обрезается кольцом вокруг игрока', function () {
+    $rad = (int) forest_config('trees.chop.state_radius_chunks');
+    $cx = 31;
+    $cz = wf_wg_fdiv(-500, 32);
+    $row = ['player_id' => 1, 'pos_x' => $cx * 32 + 16, 'pos_z' => -500.0];
+    $ring = [$cx - $rad, $cz - $rad, $cx + $rad, $cz + $rad];
+    $wide = wf_world_box($row, [-9999, -9999, 9999, 9999]);
+    $swapped = wf_world_box($row, [$cx, $cz, $cx - 1, $cz - 1]);
+    $junk = wf_world_box($row, ['x', 1, 2, 3]);
+    return [json_encode([$ring, [$cx - 1, $cz - 1, $cx, $cz], $ring]), json_encode([$wide, $swapped, $junk])];
+});
+wf_st_test($results, 'Мир (ДЛ-21): поток, лимит страницы и снимок рамки', function () use ($conn) {
+    $pid = 2147000020;
+    $cx = 20000;
+    $cz = 20000;
+    $x = $cx * 32 + 16;
+    $z = $cz * 32 + 16;
+    $row = ['player_id' => $pid, 'pos_x' => $x, 'pos_z' => $z];
+    $box = wf_world_ring($row);
+    $clean = function () use ($conn, $pid) {
+        $conn->query('DELETE FROM `forest_chunk_changes` WHERE `by_player` = ' . $pid);
+        $conn->query('DELETE FROM `forest_players` WHERE `player_id` = ' . $pid);
+    };
+    $clean();
+    $bad = [];
+    try {
+        $now = time();
+        $name = 'Мир тест';
+        $fx = (float) $x;
+        $fz = (float) $z;
+        $stmt = $conn->prepare('INSERT INTO `forest_players` (`player_id`, `village_name`, `spawn_x`, `spawn_z`, `pos_x`, `pos_z`, `xp`, `created_at`) VALUES (?, ?, ?, ?, ?, ?, 0, ?)');
+        if (!$stmt) { throw new RuntimeException('нет подготовки игрока'); }
+        $stmt->bind_param('isddddi', $pid, $name, $fx, $fz, $fx, $fz, $now);
+        $stmt->execute();
+        $stmt->close();
+
+        wf_world_insert($conn, 'tree_felled', 'st:f1', $x, $z, ['x' => $x, 'z' => $z], $pid);
+        wf_world_insert($conn, 'clearing', 'st:c1', $x, $z, ['x' => $x, 'z' => $z, 'r' => 12], $pid);
+        wf_world_insert($conn, 'building', 'st:b1', $x, $z, ['id' => 1, 'type' => 'house', 'x' => $x, 'z' => $z, 'owner' => $pid], $pid);
+        wf_world_insert($conn, 'spawn_cell', 'st:s1', $x, $z, ['p' => $pid], $pid);
+        wf_world_insert($conn, 'pond', 'st:p1', $x, $z, ['x' => $x, 'z' => $z], $pid);
+        $max = (int) $conn->query('SELECT MAX(`id`) AS `m` FROM `forest_chunk_changes` WHERE `by_player` = ' . $pid)->fetch_row()[0];
+
+        // Лимит страницы: две записи и признак «есть ещё».
+        $page = wf_world_page($conn, $box, 0, 2);
+        if (count($page['list']) !== 2) { $bad[] = 'страница ' . count($page['list']); }
+        if (!$page['more']) { $bad[] = 'нет more'; }
+
+        // Живой поток: только видимые виды, spawn_cell и pond не отдаются.
+        $all = wf_world_changes($conn, $row, ['cursor' => 0, 'box' => $box, 'box_cursor' => 0]);
+        if (count($all['list']) !== 3) { $bad[] = 'видимых ' . count($all['list']); }
+        if (count($all['box_list']) !== 3) { $bad[] = 'снимок ' . count($all['box_list']); }
+        $kinds = array_column($all['list'], 'kind');
+        if (in_array('spawn_cell', $kinds, true) || in_array('pond', $kinds, true)) { $bad[] = 'лишний вид'; }
+
+        // Новая запись после курсора: живой поток отдаёт только её, снимок с нуля — все четыре.
+        wf_world_insert($conn, 'stump_uprooted', 'st:u1', $x, $z, ['x' => $x, 'z' => $z], $pid);
+        $max2 = (int) $conn->query('SELECT MAX(`id`) AS `m` FROM `forest_chunk_changes` WHERE `by_player` = ' . $pid)->fetch_row()[0];
+        $live = wf_world_changes($conn, $row, ['cursor' => $max, 'box' => $box, 'box_cursor' => $max]);
+        if (count($live['list']) !== 1 || $live['list'][0]['key'] !== 'st:u1') { $bad[] = 'курсор ' . count($live['list']); }
+        $snap = wf_world_changes($conn, $row, ['cursor' => $max2, 'box' => $box, 'box_cursor' => 0]);
+        if (count($snap['list']) !== 0) { $bad[] = 'живых после max ' . count($snap['list']); }
+        if (count($snap['box_list']) !== 4) { $bad[] = 'снимок с нуля ' . count($snap['box_list']); }
+
+        // Соседняя рамка без записей: пусто.
+        $emptyBox = [$cx - 1, $cz - 1, $cx - 1, $cz - 1];
+        $none = wf_world_page($conn, $emptyBox, 0, 200);
+        if (count($none['list']) !== 0) { $bad[] = 'чужая рамка ' . count($none['list']); }
+    } finally {
+        $clean();
+    }
+    return ['0 расхождений', count($bad) ? implode(', ', $bad) : '0 расхождений'];
+});
+wf_st_test($results, 'Мир (ДЛ-21): защита деревни 40 м на тестовых игроках', function () use ($conn) {
+    $a = 2147000021;
+    $b = 2147000022;
+    $now = time();
+    $clean = function () use ($conn, $a, $b) {
+        $conn->query('DELETE FROM `forest_players` WHERE `player_id` IN (' . $a . ',' . $b . ')');
+    };
+    $clean();
+    $bad = [];
+    try {
+        $nameA = 'Защита А';
+        $nameB = 'Защита Б';
+        $xa = 900000.0; $za = 900000.0; $xb = 900040.0; $zb = 900000.0; $xp = 0;
+        $stmt = $conn->prepare('INSERT INTO `forest_players` (`player_id`, `village_name`, `spawn_x`, `spawn_z`, `pos_x`, `pos_z`, `xp`, `created_at`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+        if (!$stmt) { throw new RuntimeException('нет подготовки игроков'); }
+        $stmt->bind_param('isddddii', $a, $nameA, $xa, $za, $xa, $za, $xp, $now);
+        $stmt->execute();
+        $stmt->bind_param('isddddii', $b, $nameB, $xb, $zb, $xb, $zb, $xp, $now);
+        $stmt->execute();
+        $stmt->close();
+        $near = wf_world_foreign_village_near($conn, $a, 900010.0, 900000.0);
+        if ($near === null || $near['player'] !== $b || $near['name'] !== $nameB) { $bad[] = 'не нашлась чужая'; }
+        $edge = wf_world_foreign_village_near($conn, $a, 900041.0, 900000.0); // 41 м от центра Б — уже свободно? нет, до Б 1 м
+        if ($edge === null) { $bad[] = 'край 41 м'; }
+        $far = wf_world_foreign_village_near($conn, $a, 900081.0, 900000.0); // 41 м от Б и 81 м от А
+        if ($far !== null) { $bad[] = 'далеко ' . $far['name']; }
+        $own = wf_world_foreign_village_near($conn, $b, 900010.0, 900000.0); // до А 10 м
+        if ($own === null || $own['player'] !== $a) { $bad[] = 'свою не считает'; }
+    } finally {
+        $clean();
+    }
+    return ['0 расхождений', count($bad) ? implode(', ', $bad) : '0 расхождений'];
+});
+
 wf_st_test($results, 'Мир: время сверки векторов, секунд' . ($wfQuick ? ' (режим quick)' : ' (полный прогон)'), function () use ($wfStarted) {
     $sec = round(microtime(true) - $wfStarted, 1);
     return [(string) $sec, (string) $sec]; // информационная строка: всегда зелёная

@@ -10,6 +10,7 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && @realpath((string) $_SERVER['SCRIPT_FI
 require_once __DIR__ . '/player.php';
 require_once __DIR__ . '/chop.php';
 require_once __DIR__ . '/uproot.php';
+require_once __DIR__ . '/world.php';
 
 /** Деревья «не существуют» внутри расчищенных кругов (clearing). */
 function wf_action_in_clearing($conn, int $cx, int $cz, float $x, float $z): bool
@@ -118,9 +119,11 @@ function wf_action_chop($conn, array &$row, array &$stats, array $action, array 
 
     $cleared = $isTree && wf_action_in_clearing($conn, $cx, $cz, $tx, $tz);
     $felled = $isTree && !$cleared && wf_action_tree_felled($conn, $id);
+    // Чужая деревня (ДЛ-21): внутри 40 м рубить нельзя. Проверяем до списания энергии.
+    $village = ($isTree && !$cleared) ? wf_world_foreign_village_near($conn, (int) $row['player_id'], $tx, $tz) : null;
 
     $v = wf_chop_validate([
-        'kind' => $cell['kind'], 'cleared' => $cleared, 'felled' => $felled,
+        'kind' => $cell['kind'], 'cleared' => $cleared, 'felled' => $felled, 'protected' => $village !== null,
         'dist_tree' => hypot($px - $tx, $pz - $tz),
         'dist_prev' => hypot($px - $ctx['prev']['x'], $pz - $ctx['prev']['z']),
         'dist_new' => hypot($px - $ctx['new']['x'], $pz - $ctx['new']['z']),
@@ -135,6 +138,9 @@ function wf_action_chop($conn, array &$row, array &$stats, array $action, array 
 
     if (!$v['ok']) {
         $res['error'] = $v['error'];
+        if ($v['error'] === 'village_protected' && $village !== null) {
+            $res['village'] = $village['name'];
+        }
         if ($v['error'] === 'tree_gone') {
             // Дерево уже срублено другим: теряем половину потраченной энергии (раздел 7.6).
             $row['energy'] = max(0.0, $energy - $cost * (float) forest_config('trees.chop.gone_energy_k'));

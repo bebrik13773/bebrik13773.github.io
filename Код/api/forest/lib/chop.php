@@ -81,6 +81,10 @@ function wf_chop_validate(array $c): array
     if (!empty($c['cleared'])) {
         return $fail('no_tree', false);
     }
+    // Зона защиты чужой деревни (ДЛ-21): рубить в ней нельзя, страйк не даём — это правило мира, а не читерство.
+    if (!empty($c['protected'])) {
+        return $fail('village_protected', false);
+    }
     $reach = (float) forest_config('limits.chop_reach_m');
     if ((float) $c['dist_tree'] > $reach + 1e-9) {
         return $fail('too_far', true);

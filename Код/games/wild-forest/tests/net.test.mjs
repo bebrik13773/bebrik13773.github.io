@@ -196,3 +196,41 @@ test('состояние сервера переносится в HUD, рюкз�
     assert.deepEqual([st.x, st.z, st.clearings.length, st.pond.r], [10, -20, 1, 5]);
     assert.equal(startFromState(null), null);
 });
+
+test('sync (ДЛ-21): отправляет курсоры изменений мира и отдаёт блок onChanges', async () => {
+    const bodies = [];
+    const blocks = [];
+    const queue = createActionQueue(0);
+    const sync = createSync({
+        call: async (name, o) => {
+            bodies.push(o.body);
+            return {
+                ok: true,
+                data: {
+                    results: [], state: { energy: 50 }, next_sync_ms: 8000, server_ms: 9000,
+                    changes: { cursor: 5, list: [{ id: 5, kind: 'tree_felled', key: '1:2:3', data: {} }], more: false, box: [0, 0, 1, 1], box_cursor: 5, box_list: [], box_more: false },
+                },
+            };
+        },
+        queue,
+        getPos: () => ({ x: 0, z: 0, ry: 0 }),
+        getChanges: () => ({ cursor: 4, box: [0, 0, 1, 1], box_cursor: 0 }),
+        onChanges: (b) => blocks.push(b),
+        setTimer: () => 1,
+        clearTimer: () => {},
+        now: () => 1000,
+    });
+    sync.start();
+    await sync.flush();
+    assert.deepEqual(bodies[0].changes, { cursor: 4, box: [0, 0, 1, 1], box_cursor: 0 });
+    assert.equal(blocks.length, 1);
+    assert.equal(blocks[0].cursor, 5);
+    assert.equal(blocks[0].list[0].kind, 'tree_felled');
+});
+
+test('sync (ДЛ-21): без getChanges поле changes не отправляется', async () => {
+    const h = harness([ok({})]);
+    h.sync.start();
+    await h.sync.flush();
+    assert.equal('changes' in h.calls[0].body, false);
+});

@@ -10,6 +10,7 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && @realpath((string) $_SERVER['SCRIPT_FI
  * транзакции sync (блокировка строки игрока) и меняет $row / $stats в памяти.
  */
 require_once __DIR__ . '/chop.php';
+require_once __DIR__ . '/world.php';
 
 /** Сколько ударов киркой нужно для пня размера $size (0..2). Зеркало shared/formulas.js uprootNeed. */
 function wf_uproot_need(int $size): int
@@ -48,6 +49,10 @@ function wf_uproot_validate(array $c): array
     }
     if (!empty($c['cleared'])) {
         return $fail('no_stump', false);
+    }
+    // Зона защиты чужой деревни (ДЛ-21): пни там не выкорчёвывают, страйк не даём.
+    if (!empty($c['protected'])) {
+        return $fail('village_protected', false);
     }
     if (empty($c['has_tool'])) {
         return $fail('no_tool', true);
@@ -156,9 +161,12 @@ function wf_action_uproot($conn, array &$row, array &$stats, array $action, arra
     $cleared = $isTree && wf_action_in_clearing($conn, $cx, $cz, $tx, $tz);
     $felled = $isTree && !$cleared && wf_action_tree_felled($conn, $id);
     $uprooted = $felled && wf_uproot_is_uprooted($conn, $id);
+    // Чужая деревня (ДЛ-21): внутри 40 м пни не выкорчёвывают.
+    $village = ($isTree && !$cleared) ? wf_world_foreign_village_near($conn, (int) $row['player_id'], $tx, $tz) : null;
 
     $v = wf_uproot_validate([
         'kind' => $cell['kind'], 'cleared' => $cleared, 'felled' => $felled, 'uprooted' => $uprooted,
+        'protected' => $village !== null,
         'has_tool' => wf_uproot_has_tool($row['hotbar_json'] ?? ''),
         'dist_stump' => hypot($px - $tx, $pz - $tz),
         'dist_prev' => hypot($px - $ctx['prev']['x'], $pz - $ctx['prev']['z']),
@@ -174,6 +182,9 @@ function wf_action_uproot($conn, array &$row, array &$stats, array $action, arra
 
     if (!$v['ok']) {
         $res['error'] = $v['error'];
+        if ($v['error'] === 'village_protected' && $village !== null) {
+            $res['village'] = $village['name'];
+        }
         if ($v['error'] === 'stump_gone') {
             $row['energy'] = max(0.0, $energy - $cost * (float) forest_config('trees.uproot.gone_energy_k'));
         }

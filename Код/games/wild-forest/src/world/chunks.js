@@ -229,6 +229,11 @@ export function createChunkManager({ scene, wg, models }) {
                 refreshRing();
             }
         },
+        /** Загруженное кольцо чанков [x0, z0, x1, z1] для снимка изменений мира (ДЛ-21). */
+        loadedBounds() {
+            if (!Number.isFinite(heroCx) || !Number.isFinite(heroCz)) return null;
+            return [heroCx - radius, heroCz - radius, heroCx + radius, heroCz + radius];
+        },
         /** Строит чанки из очереди, пока не вышел бюджет (но минимум один за вызов). Возвращает число построенных. */
         pump(budgetMs = WORLD.chunkBuildBudgetMs) {
             const t0 = performance.now();
@@ -343,8 +348,10 @@ export function createChunkManager({ scene, wg, models }) {
             }
             return true;
         },
-        /** Расчищенный круг (поляна, просека): деревья и камни внутри пропадают. */
+        /** Расчищенный круг (поляна, просека): деревья и камни внутри пропадают. false = такой круг уже есть. */
         addClearing(x, z, r) {
+            const same = clearings.some((c) => Math.abs(c.x - x) < 0.02 && Math.abs(c.z - z) < 0.02 && Math.abs(c.r - r) < 0.02);
+            if (same) return false;
             clearings.push({ x, z, r });
             const reach = (r + 3) / CHUNK_M;
             for (const chunk of chunks.values()) {
@@ -352,6 +359,7 @@ export function createChunkManager({ scene, wg, models }) {
                     enqueue(chunk.cx, chunk.cz, 'rebuild');
                 }
             }
+            return true;
         },
         /** Полный набор изменений мира с сервера (при входе): заменяет локальный список и перестраивает видимое. */
         setChanges({ felled: ids = [], clearings: circles = [] } = {}) {
@@ -375,8 +383,21 @@ export function createChunkManager({ scene, wg, models }) {
             const arr = obsIndex.get(okey(cx, cz));
             return arr ? arr[(gz - cz * 8) * 8 + (gx - cx * 8)] : null;
         },
-        /** Круглое препятствие вне генерации мира: пруд, плотина (нельзя зайти в воду и пройти сквозь брёвна). */
-        addBlocker(x, z, r) { blockers.push({ id: `blocker:${blockers.length}`, kind: 'blocker', x, z, r }); },
+        /** Круглое препятствие вне генерации мира: пруд, плотина, постройка. id позволяет заменить или убрать одно. */
+        addBlocker(x, z, r, id = '') {
+            if (id) {
+                const i = blockers.findIndex((b) => b.id === id);
+                if (i >= 0) { blockers[i] = { id, kind: 'blocker', x, z, r }; return; }
+            }
+            blockers.push({ id: id || `blocker:${blockers.length}`, kind: 'blocker', x, z, r });
+        },
+        /** Убрать препятствие по id (снесли чужую постройку). */
+        removeBlocker(id) {
+            const i = blockers.findIndex((b) => b.id === id);
+            if (i < 0) return false;
+            blockers.splice(i, 1);
+            return true;
+        },
         clearBlockers() { blockers.length = 0; },
         get blockerCount() { return blockers.length; },
         /** Попадает ли круг (x, z, r) в какое-либо препятствие (стволы, пни, камни, руда, пруд, плотина). Деревья и камни только в загруженных чанках. */

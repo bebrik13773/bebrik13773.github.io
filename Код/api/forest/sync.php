@@ -214,6 +214,8 @@ try {
     ];
     // Сад (ДЛ-19): саженцы с пересчитанным ростом (один запрос; пусто, если ничего не посажено).
     $payload['saplings'] = wf_garden_list_out(wf_garden_load($conn, $playerId, $now), $now, (int) $row['axe_lvl']);
+    // Общий мир (ДЛ-21): изменения других игроков в загруженных чанках (живой поток и снимок нового кольца).
+    $payload['changes'] = wf_world_changes($conn, $row, $in['changes'] ?? null);
     // Присутствие (ДЛ-20): ближайшие игроки и чужие деревни. Чистка старых записей — изредка, не каждый sync.
     $cleanupChance = max(1, (int) forest_config('limits.presence_cleanup_chance'));
     if (mt_rand(1, $cleanupChance) === 1) {

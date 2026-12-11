@@ -10,6 +10,7 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && @realpath((string) $_SERVER['SCRIPT_FI
  */
 require_once __DIR__ . '/crate.php';
 require_once __DIR__ . '/actions.php';
+require_once __DIR__ . '/world.php';
 
 /** Ключи ресурсов постройки в конфиге → предметы. */
 const WF_BUILD_ITEMS = ['logs' => 'log', 'planks' => 'plank', 'ingots' => 'ingot'];
@@ -685,6 +686,11 @@ function wf_action_build_place($conn, array &$row, array &$stats, array $action,
     $ins->close();
 
     $stats['placed'] = (int) ($stats['placed'] ?? 0) + 1;
+    // Общий мир (ДЛ-21): чужая стройка появляется у всех без перезагрузки.
+    wf_world_insert($conn, 'building', 'b:' . $id, (int) floor($x), (int) floor($z), wf_world_build_data([
+        'id' => $id, 'player_id' => $pid, 'type' => $type, 'x' => $x, 'z' => $z, 'rot' => $rotF,
+        'level' => 1, 'state' => 'blueprint', 'progress' => 0, 'needed' => $needed,
+    ]), $pid);
     $res['ok'] = true;
     $res['building'] = ['id' => $id, 'type' => $type, 'x' => $x, 'z' => $z, 'rot' => $rot, 'level' => 1, 'state' => 'blueprint', 'progress' => 0, 'needed' => $needed, 'mine' => true, 'owner' => $pid];
 
@@ -774,6 +780,8 @@ function wf_action_build_tap($conn, array &$row, array &$stats, array $action, a
     $res['limit'] = $plan['limit'];
     $res['building'] = wf_build_out($b, $pid);
     if ($state === 'ready') {
+        // Общий мир (ДЛ-21): готовая постройка и новый уровень видны всем. Ключ с уровнем, чтобы улучшение было отдельной записью.
+        wf_world_insert_chunk($conn, 'building_ready', (int) $b['cx'], (int) $b['cz'], 'b:' . $id . ':' . $level, wf_world_build_data($b), $pid);
         $upSpec = $upgrading ? wf_build_upgrade_spec((string) $b['type'], $level) : null;
         $xp = $upgrading ? ($upSpec ? wf_build_xp($upSpec) : 0) : ($spec ? wf_build_xp($spec) : 0);
         $res['upgraded'] = $upgrading;
@@ -857,6 +865,9 @@ function wf_action_build_remove($conn, array &$row, array &$stats, array $action
     }
     $row['coins'] = (int) $row['coins'] + $refund['coins'];
     $given = wf_build_give_back($conn, $row, $refund['items'], $ctx);
+
+    // Общий мир (ДЛ-21): снос убирает постройку у всех.
+    wf_world_insert_chunk($conn, 'building_removed', (int) $b['cx'], (int) $b['cz'], 'b:' . $id, ['id' => $id], $pid);
 
     $res['ok'] = true;
     $res['removed'] = $id;

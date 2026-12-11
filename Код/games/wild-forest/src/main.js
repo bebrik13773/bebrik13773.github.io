@@ -8,7 +8,7 @@ import { createWorldScene } from './world/scene.js';
 import { loadWorldGen } from './world/gen.js';
 import { installInput } from './core/input.js';
 import { checkTrack } from './shared/formulas.js';
-import { openSession, createActionQueue, createSync, createRtClient, apiCall, applyLightState, startFromState, RT_RENDER_DELAY_MS, RT_LOST_MS, RT_EXTRAPOLATE_MS, RT_EMOTE_MS } from './net/index.js';
+import { openSession, createActionQueue, createSync, createChangeFeed, createRtClient, apiCall, applyLightState, startFromState, RT_RENDER_DELAY_MS, RT_LOST_MS, RT_EXTRAPOLATE_MS, RT_EMOTE_MS } from './net/index.js';
 import { createLoadingScreen } from './ui/loading.js';
 import { createNotice } from './ui/notice.js';
 import { createErrorUi } from './ui/errors.js';
@@ -34,6 +34,7 @@ import { createBuildFlow, fixedCircles } from './world/build-flow.js';
 import { createBuildUi } from './ui/build-ui.js';
 import { createGardenUi } from './ui/garden-ui.js';
 import { createGardenFlow } from './world/garden-flow.js';
+import { applyWorldChanges } from './world/world-changes.js';
 import { createTutorHint } from './ui/tutor-hint.js';
 import { createTutorialFlow } from './world/tutorial-flow.js';
 import { createPresence, mergeFrames } from './shared/presence.js';
@@ -550,6 +551,7 @@ async function boot() {
     // Шаг «сервер» (ДЛ-10): сессия уже открыта; недоступность не фатальна, играем без сохранения.
     let sync = null;
     let queue = null;
+    let changeFeed = null;
 
     /** Индикатор связи в HUD (РТ-04): 🟢 живой канал, 🟡 только PHP, 🔴 нет связи. */
     function updateNet() {
@@ -602,6 +604,8 @@ async function boot() {
         loading.step('server', 'done');
         applyLightState(session.full.state, { hud, inventory, crate: crateFlow, build: buildFlow });
         queue = createActionQueue(session.full.last_a || 0);
+        changeFeed = createChangeFeed({ cursor: start ? start.changesCursor : 0 });
+        const playerId = Number(session.full.player_id) || 0;
         sync = createSync({
             call: apiCall,
             queue,
@@ -613,10 +617,17 @@ async function boot() {
             }),
             getEmote: () => { const e = pendingEmote; pendingEmote = ''; return e; },
             getRt: () => rt,
+            getChanges: () => changeFeed.request(world.chunks.loadedBounds()),
             isHidden: () => document.hidden,
             onState: (st) => { lastEnergy = Number(st.energy); applyLightState(st, { hud, inventory, crate: crateFlow, build: buildFlow }); energyFlow.onState(st); },
             onSaplings: (list) => gardenFlow.setSaplings(list),
             onNear: (near, at) => { presence.applyNear(near, at); mapUi.learn(presence.villages, at); },
+            onChanges: (block) => {
+                const { list, boxList } = changeFeed.apply(block);
+                const ctx = { chunks: world.chunks, buildings: world.buildings, playerId };
+                applyWorldChanges(list, ctx);
+                applyWorldChanges(boxList, ctx);
+            },
             onResults: (results) => { gardenFlow.onResults(results); chopFlow.onResults(results); energyFlow.onResults(results); packFlow.onResults(results); uprootFlow.onResults(results); crateFlow.onResults(results); buildFlow.onResults(results); benchFlow.onResults(results); tutorialFlow.onResults(results); },
             onCorrect: (p) => { world.teleport(p.x, p.z); notify({ text: S.net.corrected }); },
             onRt: (block) => attachRt(block),

@@ -18,9 +18,9 @@ export function createBuildings({ scene, chunks, groundY, addTarget, removeTarge
     }
 
     function addBlockers(it) {
-        const { x, z } = it.data;
+        const { id, x, z } = it.data;
         const r = specOf(it.data.type).r;
-        chunks.addBlocker(x, z, r * 0.92);
+        chunks.addBlocker(x, z, r * 0.92, targetId(id));
     }
 
     function refreshTarget(it) {
@@ -88,6 +88,7 @@ export function createBuildings({ scene, chunks, groundY, addTarget, removeTarge
             if (!it) return;
             it.view.dispose();
             removeTarget(targetId(id));
+            chunks.removeBlocker(targetId(id));
             items.delete(id);
         },
         tap(id) { const it = items.get(id); if (it) it.view.tap(); },
