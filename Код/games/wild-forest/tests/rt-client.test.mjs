@@ -22,7 +22,7 @@ function make(opts = {}) {
     const active = () => [...timers].filter((h) => !h.canceled).sort((a, b) => a.at - b.at);
     const run = (h) => { timers.delete(h); clock.t = h.at; h.fn(); return h.ms; };
     const mock = createMockRt({ now: () => clock.t + (opts.serverAhead || 0) });
-    const events = { status: [], auth: [], enter: [], leave: [], frame: [], emote: [], correct: [], receipt: [], error: [] };
+    const events = { status: [], auth: [], enter: [], leave: [], frame: [], emote: [], correct: [], receipt: [], change: [], error: [] };
     const client = createRtClient({
         url: 'wss://mock/',
         token: 'tok-1',
@@ -41,6 +41,7 @@ function make(opts = {}) {
         onEmote: (p) => events.emote.push(p),
         onCorrect: (p) => events.correct.push(p),
         onReceipt: (t) => events.receipt.push(t),
+        onWorldChange: (l) => events.change.push(l),
         onError: (c, w) => events.error.push({ c, w }),
         ...(opts.client || {}),
     });
@@ -206,6 +207,32 @@ test('РТ-клиент: эмодзи соседа, квитанция cp и cor
     await flush();
     assert.ok(h.events.correct.length >= 1);
     assert.ok(Number.isFinite(h.events.correct[0].x) && Number.isFinite(h.events.correct[0].z));
+});
+
+test('РТ-клиент: relay уходит в сокет, чужие изменения приходят в onWorldChange', async () => {
+    const h = make();
+    h.client.start();
+    await flush();
+    const sock = [...h.mock.sockets][0];
+    const list = [{ id: 5, cx: 0, cz: 0, kind: 'tree_felled', key: '0:0:1', data: { x: 1, z: 2 }, ts: 1 }];
+    assert.equal(h.client.sendRelay(JSON.stringify(list)), true);
+    const sent = JSON.parse(sock.sent.at(-1));
+    assert.deepEqual(sent, { t: 'relay', tok: JSON.stringify(list) });
+    assert.equal(h.mock.relayMessages.length, 1);
+
+    sock._sendJson({ t: 'chg', list });
+    await flush();
+    assert.deepEqual(h.events.change, [list]);
+    sock._sendJson({ t: 'chg', list: [] }); // пустой список игнорируется
+    sock._sendJson({ t: 'chg' });
+    await flush();
+    assert.equal(h.events.change.length, 1);
+    assert.equal(h.client.sendRelay('x'.repeat(4001)), false);
+    assert.equal(h.client.sendRelay(''), false);
+
+    sock.close(1000, 'bye');
+    await flush();
+    assert.equal(h.client.sendRelay('abcdef'), false, 'без канала relay не отправляется');
 });
 
 test('РТ-клиент: часы сервера по ping (медиана), без токена не подключается', async () => {

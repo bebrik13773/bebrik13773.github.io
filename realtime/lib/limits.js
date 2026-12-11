@@ -25,6 +25,7 @@ export const CLASS_LIMITS = Object.freeze({
   ping: [1, 4],
   auth: [0.3, 3],
   emo: [1, 3],
+  relay: [1, 4],
   other: [2, 5],
 });
 
@@ -36,7 +37,7 @@ export function makeConnLimits(nowMs) {
 }
 
 export function classOf(type) {
-  return type === 'pos' || type === 'ping' || type === 'auth' || type === 'emo' ? type : 'other';
+  return type === 'pos' || type === 'ping' || type === 'auth' || type === 'emo' || type === 'relay' ? type : 'other';
 }
 
 /** Число одновременных соединений с одного IP. */

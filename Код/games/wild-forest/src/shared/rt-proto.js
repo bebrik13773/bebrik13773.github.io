@@ -24,8 +24,8 @@ export const RCP_KINDS = Object.freeze(['cp', 'trade']);
 
 /** Управляющие JSON-сообщения по WebSocket. */
 export const CTL = Object.freeze({
-  toServer: Object.freeze(['auth', 'ping', 'evt']),
-  toClient: Object.freeze(['hello', 'auth_ok', 'pong', 'err', 'rcp']),
+  toServer: Object.freeze(['auth', 'ping', 'evt', 'relay']),
+  toClient: Object.freeze(['hello', 'auth_ok', 'pong', 'err', 'rcp', 'chg']),
 });
 
 /** Лимиты; зеркало api/forest/config.php, группа rt (сверяется векторами). */
@@ -115,3 +115,16 @@ export const PRESENCE = Object.freeze({
   emoCooldownMs: 5000,  // эмодзи не чаще
   worldRadiusM: 100000, // граница мира
 });
+
+// ── Быстрая доставка изменений мира (РТ-07) ──
+/** Лимиты fanout/relay; зеркало api/forest/config.php, группа rt (сверяет tests/rt.test.mjs). */
+export const RELAY = Object.freeze({
+  maxChanges: 16,       // записей в одном fanout
+  maxDataBytes: 1024,   // размер data записи (JSON)
+  maxTokenLen: 4000,    // токен fanout: влезает в сообщение relay
+  viewChunks: 8,        // получатели: чанк изменения в кольце ±8 от игрока
+  dedupIds: 4096,       // кольцо id для дедупа
+  chunkDm: 320,         // чанк 32 м в дециметрах
+});
+/** Виды изменений, которые возит relay (совпадает с wf_world_kinds в PHP). */
+export const CHG_KINDS = Object.freeze(['tree_felled', 'stump_uprooted', 'clearing', 'building', 'building_ready', 'building_removed']);

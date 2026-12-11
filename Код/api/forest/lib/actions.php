@@ -52,15 +52,7 @@ function wf_action_tree_felled($conn, string $id): bool
 /** Запись срубленного дерева (cx, cz из id дерева, чтобы выборка по чанку была точной). false = уже срублено. */
 function wf_action_insert_felled($conn, int $cx, int $cz, string $id, int $byPlayer, array $data): bool
 {
-    $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    $now = time();
-    $stmt = $conn->prepare('INSERT IGNORE INTO `forest_chunk_changes` (`cx`, `cz`, `kind`, `ckey`, `data`, `by_player`, `ts`) VALUES (?, ?, \'tree_felled\', ?, ?, ?, ?)');
-    $stmt->bind_param('iissii', $cx, $cz, $id, $json, $byPlayer, $now);
-    $stmt->execute();
-    $created = $stmt->affected_rows > 0;
-    $stmt->close();
-
-    return $created;
+    return wf_world_insert_chunk($conn, 'tree_felled', $cx, $cz, $id, $data, $byPlayer);
 }
 
 function wf_action_add_drop($conn, int $cx, int $cz, float $x, float $z, string $item, int $qty, int $owner, int $now): int

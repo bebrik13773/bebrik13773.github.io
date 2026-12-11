@@ -32,6 +32,8 @@ try {
     }
 
     $in = forest_json_in();
+    // РТ-07: копилка изменений этого запроса; fanout соберём в конце из созданных действий.
+    wf_world_pending_reset();
     $row = wf_player_row($conn, $playerId);
     if (!$row || (string) $row['village_name'] === '') {
         forest_error('bad_state', 'Игрока в лесу ещё нет.', ['need_join' => true]);
@@ -216,6 +218,12 @@ try {
     $payload['saplings'] = wf_garden_list_out(wf_garden_load($conn, $playerId, $now), $now, (int) $row['axe_lvl']);
     // Общий мир (ДЛ-21): изменения других игроков в загруженных чанках (живой поток и снимок нового кольца).
     $payload['changes'] = wf_world_changes($conn, $row, $in['changes'] ?? null);
+    // Быстрая доставка (РТ-07): подписанный батч созданных этим запросом изменений. Клиент-автор перешлёт его
+    // в realtime одним сообщением relay; если не успеет, соседи получат те же записи через changes.
+    $fanout = wf_world_fanout($row);
+    if ($fanout !== null) {
+        $payload['fanout'] = $fanout;
+    }
     // Присутствие (ДЛ-20): ближайшие игроки и чужие деревни. Чистка старых записей — изредка, не каждый sync.
     $cleanupChance = max(1, (int) forest_config('limits.presence_cleanup_chance'));
     if (mt_rand(1, $cleanupChance) === 1) {

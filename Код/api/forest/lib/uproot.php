@@ -109,15 +109,7 @@ function wf_uproot_is_uprooted($conn, string $id): bool
 /** Запись выкорчёванного пня. false = уже выкорчеван (гонка двух игроков: уникальный ключ kind + ckey). */
 function wf_uproot_insert($conn, int $cx, int $cz, string $id, int $byPlayer, array $data): bool
 {
-    $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    $now = time();
-    $stmt = $conn->prepare('INSERT IGNORE INTO `forest_chunk_changes` (`cx`, `cz`, `kind`, `ckey`, `data`, `by_player`, `ts`) VALUES (?, ?, \'stump_uprooted\', ?, ?, ?, ?)');
-    $stmt->bind_param('iissii', $cx, $cz, $id, $json, $byPlayer, $now);
-    $stmt->execute();
-    $created = $stmt->affected_rows > 0;
-    $stmt->close();
-
-    return $created;
+    return wf_world_insert_chunk($conn, 'stump_uprooted', $cx, $cz, $id, $data, $byPlayer);
 }
 
 /**

@@ -10,6 +10,7 @@ import { parseKeyring, verifyToken, signReceipt } from './lib/tokens.js';
 import { Hub } from './lib/hub.js';
 import { decodePos } from './lib/snapshot.js';
 import { makeConnLimits, classOf, IpCounter, clientIp } from './lib/limits.js';
+import { createRelayGate } from './lib/relay.js';
 
 export const BUILD = process.env.BUILD_SHA || process.env.SOURCE_COMMIT || 'dev';
 const DEFAULT_ORIGINS = ['https://bober-api.gt.tc', 'http://bober-api.gt.tc', 'http://localhost', 'http://127.0.0.1'];
@@ -64,6 +65,7 @@ export function createRealtime(opts = {}) {
     receipt: auth.signer ? (f) => signReceipt(auth.signer, f, { now: nowS() }) : null,
   });
   const byPid = new Map(); // pid → ws (последнее соединение побеждает)
+  const relay = opts.relayGate ?? createRelayGate({ alg: auth.alg, keys: auth.verifyKeys, nowS });
   const startedAt = Date.now();
   let accepted = 0;
   let rejected = 0;
@@ -112,7 +114,8 @@ export function createRealtime(opts = {}) {
         ['wf_msgs_per_s', st.msgs_per_s], ['wf_msgs_dropped_total', st.msgDropped], ['wf_frames_out_total', st.framesOut],
         ['wf_bytes_out_total', st.bytesOut], ['wf_corrections_total', st.corrections], ['wf_blocks_total', st.blocks],
         ['wf_tick_avg_ms', st.tick_avg_ms], ['wf_tick_max_ms', st.tick_max_ms], ['wf_rss_bytes', process.memoryUsage().rss],
-        ['wf_rejected_total', rejected],
+        ['wf_rejected_total', rejected], ['wf_changes_in_total', st.chgIn], ['wf_changes_out_total', st.chgRecords],
+        ['wf_changes_dup_total', st.chgDup], ['wf_changes_bad_total', st.chgBad],
       ].map(([k, v]) => `${k} ${v}`).join('\n');
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(lines + '\n');
@@ -258,6 +261,17 @@ export function createRealtime(opts = {}) {
       else if (m.t === 'auth') handleAuth(ws, m);
       else if (m.t === 'emo' && ws.player) {
         if (hub.onEmoji(ws.player, m.e, now) === 'rate') send(ws, { t: 'err', code: ERR.rate, why: 'emo' });
+      } else if (m.t === 'relay') {
+        if (!ws.player) { drop(ws, now); return; }
+        const r = relay.accept(m.tok, ws.pid, nowS());
+        if (!r.ok) {
+          hub.m.chgBad++;
+          send(ws, { t: 'err', code: r.error, why: 'relay' });
+          return;
+        }
+        hub.m.chgIn += r.list.length + r.dups;
+        hub.m.chgDup += r.dups;
+        hub.broadcastChanges(r.list, ws.pid);
       }
     });
   });

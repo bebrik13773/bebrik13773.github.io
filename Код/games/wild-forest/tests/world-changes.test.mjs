@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyWorldChange, applyWorldChanges, normalizeWorldBuilding } from '../src/world/world-changes.js';
+import { applyWorldChange, applyWorldChanges, normalizeWorldBuilding, createChangeSeen } from '../src/world/world-changes.js';
 
 function fakeWorld() {
     const calls = [];
@@ -82,4 +82,28 @@ test('пачка: чужие виды пропускаются, повтор з�
     assert.equal(applyWorldChanges(list, ctx), 2); // повтор без ошибок: чанки идемпотентны
     assert.deepEqual(w.calls.map((c) => c[0]), ['fell', 'uproot', 'fell', 'uproot']);
     assert.equal(applyWorldChanges(null, ctx), 0);
+});
+
+test('дедуп по id (РТ-07): общий набор для sync и РТ, ошибка не помечается, кольцо ограничено', () => {
+    const w = fakeWorld();
+    const seen = createChangeSeen(2);
+    const ctx = { chunks: w.chunks, buildings: w.buildings, playerId: 1, seen };
+    const a = { id: 7, kind: 'tree_felled', key: '1:2:3', data: {} };
+    assert.equal(applyWorldChanges([a], ctx), 1);
+    assert.equal(applyWorldChanges([a], ctx), 0, 'та же запись из sync после РТ не применяется');
+    assert.equal(seen.size, 1);
+
+    // Битый вид не помечается: если придёт исправленный, он применится.
+    const bad = { id: 8, kind: 'building', key: 'b:8', data: {} };
+    assert.equal(applyWorldChanges([bad], ctx), 0);
+    assert.equal(seen.has(8), false);
+
+    assert.equal(applyWorldChanges([{ id: 9, kind: 'tree_felled', key: '1:2:4' }, { id: 10, kind: 'tree_felled', key: '1:2:5' }], ctx), 2);
+    assert.equal(seen.size, 2);
+    assert.equal(seen.has(7), false, 'старый id вытеснен кольцом');
+    assert.equal(applyWorldChanges([a], ctx), 1);
+
+    // Без id (старые тестовые записи) дедупа нет: применяется всегда.
+    assert.equal(applyWorldChanges([{ kind: 'tree_felled', key: '1:2:6' }], ctx), 1);
+    assert.equal(applyWorldChanges([{ kind: 'tree_felled', key: '1:2:6' }], ctx), 1);
 });

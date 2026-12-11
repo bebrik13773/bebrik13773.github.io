@@ -234,3 +234,27 @@ test('sync (ДЛ-21): без getChanges поле changes не отправляе
     await h.sync.flush();
     assert.equal('changes' in h.calls[0].body, false);
 });
+
+test('sync (РТ-07): fanout отдаётся после блока rt, без него onFanout не зовётся', async () => {
+    const got = [];
+    const bodies = [];
+    const makeSync = (responses) => createSync({
+        call: async (name, o) => { bodies.push(o.body); return responses.shift(); },
+        queue: createActionQueue(0),
+        getPos: () => ({ x: 0, z: 0, ry: 0 }),
+        onRt: (b) => got.push(['rt', b.token]),
+        onFanout: (t) => got.push(['fanout', t]),
+        setTimer: () => 1,
+        clearTimer: () => {},
+        now: () => 1000,
+    });
+    const sync = makeSync([
+        ok({ rt: { token: 'tok-a', exp: 1100, url: 'wss://x' }, fanout: 'evt.token' }),
+        ok({}),
+    ]);
+    sync.start();
+    await sync.flush();
+    assert.deepEqual(got, [['rt', 'tok-a'], ['fanout', 'evt.token']]);
+    await sync.flush();
+    assert.deepEqual(got, [['rt', 'tok-a'], ['fanout', 'evt.token']], 'во втором ответе fanout нет');
+});

@@ -11,22 +11,26 @@ function tokenPid(token) {
     return m ? Number(m[1]) : 0;
 }
 
-export function createMockRt({ now = () => Date.now(), profiles = {}, receipt = null, hubOpts = {} } = {}) {
+export function createMockRt({ now = () => Date.now(), profiles = {}, receipt = null, hubOpts = {}, relayAccept = null } = {}) {
     const hub = new Hub({
         receipt: receipt || ((fields) => `rcp.${fields.k}.${fields.pid}.${fields.d ? fields.d.x + ',' + fields.d.z : ''}`),
         ...hubOpts,
     });
     const sockets = new Set();
     const authMessages = [];
+    const relayMessages = [];
     let autoPid = 100;
 
     const server = {
         hub,
         sockets,
         authMessages,
+        relayMessages,
         profiles,
         get players() { return [...hub.players.values()]; },
         tick() { hub.tick(now()); },
+        /** Разослать изменения мира как сервер после проверки relay (РТ-07). */
+        pushChanges(list, authorPid = 0) { return hub.broadcastChanges(list, authorPid); },
         /** Подключить клиента как соседа и войти. Возвращает сокет; токен должен содержать pid. */
         async join(pid, profile = {}) {
             const sock = new MockWebSocket('wss://mock/');
@@ -65,6 +69,21 @@ export function createMockRt({ now = () => Date.now(), profiles = {}, receipt = 
             }
             if (m.t === 'emo' && sock._player) {
                 if (hub.onEmoji(sock._player, m.e, now()) === 'rate') sock._sendJson({ t: 'err', code: 'rate', why: 'emo' });
+                return;
+            }
+            if (m.t === 'relay') {
+                if (!sock._player) { sock._sendJson({ t: 'err', code: 'bad_token', why: 'relay' }); return; }
+                relayMessages.push({ tok: m.tok, pid: sock._pid });
+                let list = null;
+                if (relayAccept) list = relayAccept(m.tok, sock._pid);
+                else {
+                    try {
+                        const parsed = JSON.parse(m.tok);
+                        if (Array.isArray(parsed)) list = parsed;
+                    } catch (e) { /* не наш тестовый токен */ }
+                }
+                if (!Array.isArray(list) || !list.length) { sock._sendJson({ t: 'err', code: 'bad_token', why: 'relay' }); return; }
+                hub.broadcastChanges(list, sock._pid);
             }
         },
         _binary(sock, data) {

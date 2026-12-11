@@ -11,6 +11,7 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && @realpath((string) $_SERVER['SCRIPT_FI
  */
 require_once __DIR__ . '/common.php';
 require_once __DIR__ . '/worldgen.php';
+require_once __DIR__ . '/rt.php';
 
 /**
  * Виды изменений, которые видит клиент. spawn_cell (занятость места) и pond (пруд строится при входе)
@@ -27,6 +28,40 @@ function wf_world_insert($conn, string $kind, string $key, int $x, int $z, array
     return wf_world_insert_chunk($conn, $kind, wf_wg_fdiv($x, 32), wf_wg_fdiv($z, 32), $key, $data, $byPlayer);
 }
 
+/**
+ * Изменения текущего запроса для быстрой доставки (РТ-07). Источник правды остаётся журнал: fanout только
+ * ускоряет доставку, а при потере клиент получит те же записи обычным sync по курсору.
+ */
+function wf_world_pending_store(?array $list = null): array
+{
+    static $pending = [];
+    if ($list !== null) {
+        $pending = $list;
+    }
+
+    return $pending;
+}
+
+/** Сбросить накопленные изменения (в начале sync, до обработки действий). */
+function wf_world_pending_reset(): void
+{
+    wf_world_pending_store([]);
+}
+
+/** Запомнить созданную запись журнала для fanout. */
+function wf_world_pending_add(array $change): void
+{
+    $pending = wf_world_pending_store();
+    $pending[] = $change;
+    wf_world_pending_store($pending);
+}
+
+/** Накопленные изменения текущего запроса (в порядке создания). */
+function wf_world_pending(): array
+{
+    return wf_world_pending_store();
+}
+
 /** Запись изменения в журнал с явным чанком (дерево знает свой чанк из id). false = дубль. */
 function wf_world_insert_chunk($conn, string $kind, int $cx, int $cz, string $key, array $data, int $byPlayer): bool
 {
@@ -39,7 +74,15 @@ function wf_world_insert_chunk($conn, string $kind, int $cx, int $cz, string $ke
     $stmt->bind_param('iisssii', $cx, $cz, $kind, $key, $json, $byPlayer, $now);
     $stmt->execute();
     $created = $stmt->affected_rows > 0;
+    $id = $created ? (int) $conn->insert_id : 0;
     $stmt->close();
+
+    if ($created && in_array($kind, wf_world_kinds(), true)) {
+        wf_world_pending_add([
+            'id' => $id, 'cx' => $cx, 'cz' => $cz, 'kind' => $kind, 'key' => $key,
+            'data' => $data, 'ts' => $now,
+        ]);
+    }
 
     return $created;
 }
@@ -245,4 +288,57 @@ function wf_world_build_data(array $b): array
     $out['mine'] = false;
 
     return $out;
+}
+
+/**
+ * Подписанный батч изменений текущего запроса для realtime (РТ-07): typ=evt, k=chg, chg=[{id, cx, cz, kind, key, data, ts}].
+ * Берём только видимые виды и только чанки кольца вокруг игрока, не больше rt.fanout_max_changes записей;
+ * если токен длиннее rt.fanout_max_len, лишние записи отбрасываем с конца (их всё равно привезёт sync по курсору).
+ * Возвращает null, если realtime выключен или изменений нет.
+ */
+function wf_world_fanout(array $row, ?array $settings = null): ?string
+{
+    $cfg = $settings ?? wf_rt_settings();
+    if (empty($cfg['enabled'])) {
+        return null;
+    }
+    $pending = wf_world_pending();
+    if ($pending === []) {
+        return null;
+    }
+    $ring = wf_world_ring($row);
+    $maxChanges = max(1, (int) forest_config('rt.fanout_max_changes'));
+    $maxData = max(64, (int) forest_config('rt.fanout_data_bytes'));
+    $maxLen = max(256, (int) forest_config('rt.fanout_max_len'));
+    $list = [];
+    foreach ($pending as $change) {
+        if ($change['cx'] < $ring[0] || $change['cx'] > $ring[2] || $change['cz'] < $ring[1] || $change['cz'] > $ring[3]) {
+            continue; // чужой чанк: получателей всё равно нет, токен не тратим
+        }
+        $json = json_encode($change['data'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if (!is_string($json) || strlen($json) > $maxData) {
+            continue;
+        }
+        $list[] = $change;
+        if (count($list) >= $maxChanges) {
+            break;
+        }
+    }
+    if ($list === []) {
+        return null;
+    }
+    $now = time();
+    $ttl = max(1, (int) forest_config('rt.evt_ttl_s'));
+    while ($list !== []) {
+        $token = wf_rt_make_token(
+            (string) $cfg['alg'], (string) $cfg['sign_kid'], (string) $cfg['sign_key'], 'evt',
+            (int) $row['player_id'], ['k' => 'chg', 'chg' => array_values($list)], $now, $ttl
+        );
+        if ($token !== null && strlen($token) <= $maxLen) {
+            return $token;
+        }
+        array_pop($list);
+    }
+
+    return null;
 }

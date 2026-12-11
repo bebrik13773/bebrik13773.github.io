@@ -3,7 +3,7 @@
 // Всё время передаётся параметром now (мс), поэтому логика тестируется без таймеров.
 import { Grid } from './grid.js';
 import { encodeFrame } from './snapshot.js';
-import { PRESENCE, EMO, ANIM, ERR, LIMITS } from './proto.js';
+import { PRESENCE, EMO, ANIM, ERR, LIMITS, RELAY } from './proto.js';
 
 /** Зеркало HERO.moveSlack, HERO.moveConstM из Код/games/wild-forest/src/shared/formulas.js (сверяет тест hub.test.mjs). */
 export const MOVE = Object.freeze({ slack: 1.35, constM: 3, anchorMs: 5000, defaultVmax: 4.6, vmaxMin: 1, vmaxMax: 12 });
@@ -41,6 +41,7 @@ export class Hub {
     this.m = {
       msgIn: 0, msgDropped: 0, framesOut: 0, bytesOut: 0, corrections: 0, strikes: 0, blocks: 0,
       emoOut: 0, enters: 0, leaves: 0, skipped: 0, cpOut: 0, joined: 0,
+      chgIn: 0, chgOut: 0, chgRecords: 0, chgDup: 0, chgBad: 0,
     };
   }
 
@@ -161,6 +162,29 @@ export class Hub {
       if (q && q.known.has(p.id)) { q.conn.sendJson({ t: 'emo', id: p.id, e }); this.m.emoOut++; }
     }
     return 'ok';
+  }
+
+  /**
+   * Рассылка изменений мира (РТ-07): каждому, у кого чанк изменения попадает в кольцо viewChunks
+   * вокруг его позиции. Автору не шлём (он применил действие сам), медленным тоже (догонят через sync).
+   * Возвращает число получателей.
+   */
+  broadcastChanges(list, authorPid) {
+    if (!Array.isArray(list) || list.length === 0) return 0;
+    let recipients = 0;
+    for (const p of this.players.values()) {
+      if (!p.hasPos || p.pid === authorPid) continue;
+      if (p.conn.buffered() > BUFFER_SKIP) { this.m.skipped++; continue; }
+      const cx = Math.floor(p.X / RELAY.chunkDm);
+      const cz = Math.floor(p.Z / RELAY.chunkDm);
+      const part = list.filter((c) => Math.abs(c.cx - cx) <= RELAY.viewChunks && Math.abs(c.cz - cz) <= RELAY.viewChunks);
+      if (part.length === 0) continue;
+      p.conn.sendJson({ t: 'chg', list: part });
+      recipients++;
+      this.m.chgRecords += part.length;
+    }
+    this.m.chgOut += recipients;
+    return recipients;
   }
 
   /** Один тик: рассылка соседей и чекпоинты. */

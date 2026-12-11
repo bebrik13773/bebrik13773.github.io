@@ -1,7 +1,7 @@
 // Клиент realtime-сервера (РТ-04): вход по токену, позиции 5 Гц, кадры соседей, эмодзи и квитанции.
 // Сеть, часы и таймеры передаются снаружи, поэтому логика проверяется Node-тестами без браузера.
 // Если сервер недоступен, клиент молча ждёт и переподключается; игра всё это время идёт через PHP sync.
-import { ANIM, EMO, PROTO, decodeCtl, encodeCtl } from '../shared/rt-proto.js';
+import { ANIM, EMO, PROTO, RELAY, decodeCtl, encodeCtl } from '../shared/rt-proto.js';
 import { decodeFrame, encodePos } from '../shared/rt-snapshot.js';
 
 /** Паузы переподключения: 1 → 2 → 4 → … → 30 с, сверху случайный разброс. */
@@ -73,6 +73,7 @@ export function createRtClient({
     onEmote = () => {},
     onCorrect = () => {},
     onReceipt = () => {},
+    onWorldChange = () => {},
     onError = () => {},
     backoff = RT_BACKOFF_MS,
     jitter = 0.3,
@@ -352,6 +353,11 @@ export function createRtClient({
                 if (typeof m.tok === 'string' && m.tok) onReceipt(m.tok);
                 return;
             }
+            case 'chg': {
+                // Быстрая доставка изменений мира (РТ-07): сервер уже проверил подпись и поля.
+                if (Array.isArray(m.list) && m.list.length) onWorldChange(m.list);
+                return;
+            }
             case 'pong': {
                 const c = Number(m.c);
                 const at = pings.find((p) => p.c === c);
@@ -484,6 +490,12 @@ export function createRtClient({
             const e = typeof nameOrId === 'number' ? Math.trunc(nameOrId) : EMO_INDEX.get(String(nameOrId || ''));
             if (!e || e < 1 || e > EMO.length) return false;
             return sendCtl({ t: 'emo', e });
+        },
+        /** Подписанный fanout из sync (РТ-07). false — канал занят: изменения придут обычным sync. */
+        sendRelay(tok) {
+            if (!authed || !ws) return false;
+            if (typeof tok !== 'string' || tok === '' || tok.length > RELAY.maxTokenLen) return false;
+            return sendCtl({ t: 'relay', tok });
         },
         get status() { return status; },
         get online() { return status === 'online'; },

@@ -31,8 +31,40 @@ export function normalizeWorldBuilding(data, playerId = 0) {
     };
 }
 
+/** Идентификатор записи журнала (0 — нет или мусор: такие не дедупим). */
+const changeId = (change) => {
+    const id = Number(change && change.id);
+    return Number.isSafeInteger(id) && id > 0 ? id : 0;
+};
+
 /**
- * Одна запись журнала. ctx: { chunks, buildings, playerId }.
+ * Набор уже применённых id (РТ-07): один общий для sync и realtime, чтобы запись, пришедшая
+ * по быстрому каналу, не применилась второй раз из потока. Кольцо на 4096 id, память не растёт.
+ */
+export function createChangeSeen(limit = 4096) {
+    const max = Math.max(1, Math.trunc(Number(limit)) || 4096);
+    const seen = new Set();
+    const ring = [];
+    return {
+        has(id) {
+            return seen.has(Number(id));
+        },
+        add(id) {
+            const n = Number(id);
+            if (!Number.isSafeInteger(n) || n <= 0 || seen.has(n)) return false;
+            seen.add(n);
+            ring.push(n);
+            if (ring.length > max) seen.delete(ring.shift());
+            return true;
+        },
+        get size() {
+            return seen.size;
+        },
+    };
+}
+
+/**
+ * Одна запись журнала. ctx: { chunks, buildings, playerId, seen }.
  * Возвращает true, если изменение применилось (или уже было применено).
  */
 export function applyWorldChange(change, { chunks, buildings, playerId = 0 } = {}) {
@@ -76,10 +108,16 @@ export function applyWorldChange(change, { chunks, buildings, playerId = 0 } = {
 }
 
 /** Пачка записей (живой поток + снимок). Возвращает число применённых. */
-export function applyWorldChanges(list, ctx) {
+export function applyWorldChanges(list, ctx = {}) {
+    const seen = ctx && ctx.seen;
     let n = 0;
     for (const c of Array.isArray(list) ? list : []) {
-        if (applyWorldChange(c, ctx)) n += 1;
+        const id = changeId(c);
+        if (seen && id && seen.has(id)) continue;
+        if (applyWorldChange(c, ctx)) {
+            n += 1;
+            if (seen && id) seen.add(id);
+        }
     }
     return n;
 }

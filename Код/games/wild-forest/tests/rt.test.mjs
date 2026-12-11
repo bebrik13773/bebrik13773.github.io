@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { LIMITS, TYP, ERR, tokenInfo } from '../src/shared/rt-proto.js';
+import { LIMITS, TYP, ERR, tokenInfo, RELAY, CHG_KINDS, CTL } from '../src/shared/rt-proto.js';
 
 const read = (rel) => fs.readFileSync(new URL(rel, import.meta.url), 'utf-8');
 
@@ -47,4 +47,24 @@ test('клиент читает срок токена без проверки п
   assert.equal(info.pid, 42);
   assert.ok(info.exp > info.iat);
   assert.equal(ERR.expired, 'expired');
+});
+
+test('РТ-07: лимиты relay совпадают с config.php, виды — с wf_world_kinds, сообщения объявлены', () => {
+  const cfg = read('../../../api/forest/config.php');
+  const block = cfg.match(/'rt' => \[([\s\S]*?)\n    \],/);
+  assert.ok(block, 'нет группы rt в config.php');
+  const num = (k) => Number(block[1].match(new RegExp(`'${k}'\\s*=>\\s*(\\d+)`))?.[1]);
+  assert.equal(num('fanout_max_changes'), RELAY.maxChanges);
+  assert.equal(num('fanout_data_bytes'), RELAY.maxDataBytes);
+  assert.equal(num('fanout_max_len'), RELAY.maxTokenLen);
+  assert.equal(num('evt_ttl_s'), LIMITS.evtTtlS);
+
+  const world = read('../../../api/forest/lib/world.php');
+  const kinds = world.match(/function wf_world_kinds\(\): array\s*\{[\s\S]*?return \[([\s\S]*?)\];/);
+  assert.ok(kinds, 'нет wf_world_kinds в world.php');
+  const phpKinds = [...kinds[1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+  assert.deepEqual(phpKinds, [...CHG_KINDS]);
+
+  assert.ok(CTL.toServer.includes('relay'));
+  assert.ok(CTL.toClient.includes('chg'));
 });

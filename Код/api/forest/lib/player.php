@@ -62,20 +62,7 @@ function wf_player_stats(array $row): array
 /** Запись изменения мира (поляна, пруд, клетка спавна). Возвращает true, если запись создана (false при дубле). */
 function wf_change_insert($conn, string $kind, string $key, int $x, int $z, array $data, int $byPlayer): bool
 {
-    $cx = wf_wg_fdiv($x, 32);
-    $cz = wf_wg_fdiv($z, 32);
-    $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    $now = time();
-    $stmt = $conn->prepare('INSERT IGNORE INTO `forest_chunk_changes` (`cx`, `cz`, `kind`, `ckey`, `data`, `by_player`, `ts`) VALUES (?, ?, ?, ?, ?, ?, ?)');
-    if (!$stmt) {
-        throw new RuntimeException('Не удалось записать изменение мира.');
-    }
-    $stmt->bind_param('iisssii', $cx, $cz, $kind, $key, $json, $byPlayer, $now);
-    $stmt->execute();
-    $created = $stmt->affected_rows > 0;
-    $stmt->close();
-
-    return $created;
+    return wf_world_insert($conn, $kind, $key, $x, $z, $data, $byPlayer);
 }
 
 /** Есть ли чужой спавн ближе $gap метров (квадратная рамка, чуть строже круга). */

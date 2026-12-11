@@ -34,7 +34,7 @@ import { createBuildFlow, fixedCircles } from './world/build-flow.js';
 import { createBuildUi } from './ui/build-ui.js';
 import { createGardenUi } from './ui/garden-ui.js';
 import { createGardenFlow } from './world/garden-flow.js';
-import { applyWorldChanges } from './world/world-changes.js';
+import { applyWorldChanges, createChangeSeen } from './world/world-changes.js';
 import { createTutorHint } from './ui/tutor-hint.js';
 import { createTutorialFlow } from './world/tutorial-flow.js';
 import { createPresence, mergeFrames } from './shared/presence.js';
@@ -552,6 +552,7 @@ async function boot() {
     let sync = null;
     let queue = null;
     let changeFeed = null;
+    let changeCtx = null; // { chunks, buildings, playerId, seen }: общий для sync и РТ (РТ-07)
 
     /** Индикатор связи в HUD (РТ-04): 🟢 живой канал, 🟡 только PHP, 🔴 нет связи. */
     function updateNet() {
@@ -590,6 +591,7 @@ async function boot() {
             },
             onCorrect(p) { world.teleport(p.x, p.z); notify({ text: S.net.corrected }); },
             onReceipt(tok) { if (sync) sync.addReceipt(tok); },
+            onWorldChange(list) { if (changeCtx) applyWorldChanges(list, changeCtx); },
             onError(code, why) {
                 logClient('rt', `error: ${code}${why ? ' ' + why : ''}`);
                 // Токен протух или не подошёл: просим sync выдать свежий (он придёт полем rt).
@@ -606,6 +608,7 @@ async function boot() {
         queue = createActionQueue(session.full.last_a || 0);
         changeFeed = createChangeFeed({ cursor: start ? start.changesCursor : 0 });
         const playerId = Number(session.full.player_id) || 0;
+        changeCtx = { chunks: world.chunks, buildings: world.buildings, playerId, seen: createChangeSeen() };
         sync = createSync({
             call: apiCall,
             queue,
@@ -624,13 +627,13 @@ async function boot() {
             onNear: (near, at) => { presence.applyNear(near, at); mapUi.learn(presence.villages, at); },
             onChanges: (block) => {
                 const { list, boxList } = changeFeed.apply(block);
-                const ctx = { chunks: world.chunks, buildings: world.buildings, playerId };
-                applyWorldChanges(list, ctx);
-                applyWorldChanges(boxList, ctx);
+                applyWorldChanges(list, changeCtx);
+                applyWorldChanges(boxList, changeCtx);
             },
             onResults: (results) => { gardenFlow.onResults(results); chopFlow.onResults(results); energyFlow.onResults(results); packFlow.onResults(results); uprootFlow.onResults(results); crateFlow.onResults(results); buildFlow.onResults(results); benchFlow.onResults(results); tutorialFlow.onResults(results); },
             onCorrect: (p) => { world.teleport(p.x, p.z); notify({ text: S.net.corrected }); },
             onRt: (block) => attachRt(block),
+            onFanout: (tok) => { if (rt) rt.sendRelay(tok); },
             onRcp: (list) => {
                 const bad = list.filter((r) => !r || r.ok !== true);
                 if (bad.length) logClient('rt', `receipts rejected: ${bad.map((r) => (r && r.error) || '?').join(',')}`);

@@ -1201,6 +1201,53 @@ wf_st_test($results, 'Realtime: квитанция идемпотентна по
         $clean();
     }
 });
+wf_st_test($results, 'Realtime: fanout изменений мира — подпись, виды, кольцо, лимиты (тестовые записи, потом уборка)', function () use ($conn) {
+    $pid = 2147000003;
+    $clean = function () use ($conn, $pid) {
+        $conn->query('DELETE FROM `forest_chunk_changes` WHERE `by_player` = ' . $pid);
+    };
+    $clean();
+    try {
+        $key = str_repeat("\x07", 32);
+        $cfg = ['enabled' => true, 'alg' => 'hmac', 'sign_kid' => 'p1', 'sign_key' => $key, 'verify' => ['p1' => $key], 'url' => 'wss://test'];
+        $row = ['player_id' => $pid, 'pos_x' => 0.0, 'pos_z' => 0.0];
+        $bad = [];
+        wf_world_pending_reset();
+        if (wf_world_fanout($row, $cfg) !== null) { $bad[] = 'пустая копилка'; }
+        for ($i = 0; $i < 20; $i++) {
+            wf_world_insert_chunk($conn, 'tree_felled', 0, 0, 'st:' . $pid . ':' . $i, ['x' => $i, 'z' => 0], $pid);
+        }
+        $tok = wf_world_fanout($row, $cfg);
+        $ver = $tok === null ? ['ok' => false] : wf_rt_verify_token($tok, 'hmac', ['p1' => $key], time(), 'evt');
+        if (empty($ver['ok'])) {
+            $bad[] = 'токен не прошёл проверку';
+        } else {
+            $p = $ver['payload'];
+            $max = (int) forest_config('rt.fanout_max_changes');
+            if (($p['k'] ?? '') !== 'chg' || (int) $p['pid'] !== $pid) { $bad[] = 'поля'; }
+            if (!is_array($p['chg'] ?? null) || count($p['chg']) !== $max) { $bad[] = 'записей ' . (is_array($p['chg'] ?? null) ? count($p['chg']) : '?'); }
+            if ($tok !== null && strlen($tok) > (int) forest_config('rt.fanout_max_len')) { $bad[] = 'длина'; }
+            $first = is_array($p['chg'] ?? null) ? $p['chg'][0] : null;
+            if (!is_array($first) || !isset($first['id'], $first['cx'], $first['cz'], $first['kind'], $first['key'], $first['data'], $first['ts']) || $first['kind'] !== 'tree_felled') {
+                $bad[] = 'запись';
+            }
+        }
+        wf_world_pending_reset();
+        wf_world_insert_chunk($conn, 'tree_felled', 50, 50, 'st:' . $pid . ':far', ['x' => 1], $pid);
+        if (wf_world_fanout($row, $cfg) !== null) { $bad[] = 'дальний чанк'; }
+        wf_world_pending_reset();
+        wf_world_insert_chunk($conn, 'tree_felled', 0, 0, 'st:' . $pid . ':big', ['pad' => str_repeat('a', (int) forest_config('rt.fanout_data_bytes') + 1)], $pid);
+        wf_world_insert_chunk($conn, 'pond', 0, 0, 'st:' . $pid . ':pond', ['x' => 1], $pid);
+        if (wf_world_fanout($row, $cfg) !== null) { $bad[] = 'фильтр data/вида'; }
+        wf_world_pending_reset();
+        $created = wf_action_insert_felled($conn, 0, 0, 'st:' . $pid . ':wrap', ['x' => 0, 'z' => 0], $pid);
+        if (!$created || wf_world_fanout($row, $cfg) === null) { $bad[] = 'обёртка действия'; }
+        return ['0 расхождений', count($bad) ? implode(', ', $bad) : '0 расхождений'];
+    } finally {
+        $clean();
+        wf_world_pending_reset();
+    }
+});
 wf_st_test($results, 'Realtime: токен для ручной проверки в Node (скопируй, команда в realtime/README.md)', function () {
     $cfg = wf_rt_settings();
     if (!$cfg['enabled']) {
