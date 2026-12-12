@@ -31,11 +31,14 @@ test('группа rt в config.php совпадает с LIMITS протоко�
   for (const [k, v] of Object.entries(want)) assert.equal(num(k), v, k);
 });
 
-test('схема v6: миграция и карта таблиц на месте', () => {
+test('схема v7: миграция и карта таблиц на месте', () => {
   const db = read('../../../api/bootstrap/forest_db.php');
-  assert.match(db, /FOREST_SCHEMA_VERSION = 6;/);
+  assert.match(db, /FOREST_SCHEMA_VERSION = 7;/);
   assert.match(db, /6 => 'forest_migration_6'/);
+  assert.match(db, /7 => 'forest_migration_7'/);
   assert.match(db, /'forest_rt_receipts' => 6/);
+  assert.match(db, /'forest_player_trades' => 7/);
+  assert.match(db, /'forest_trade_log' => 7/);
   assert.match(db, /ascii_bin/); // rid чувствителен к регистру
 });
 

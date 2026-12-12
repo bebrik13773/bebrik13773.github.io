@@ -15,6 +15,7 @@ require_once __DIR__ . '/lib/upgrades.php';
 require_once __DIR__ . '/lib/garden.php';
 require_once __DIR__ . '/lib/rt.php';
 require_once __DIR__ . '/lib/presence.php';
+require_once __DIR__ . '/lib/chat.php';
 
 header('Cache-Control: no-store');
 header('X-Robots-Tag: noindex, nofollow');
@@ -216,6 +217,10 @@ try {
     ];
     // Сад (ДЛ-19): саженцы с пересчитанным ростом (один запрос; пусто, если ничего не посажено).
     $payload['saplings'] = wf_garden_list_out(wf_garden_load($conn, $playerId, $now), $now, (int) $row['axe_lvl']);
+    // Общий чат (ДЛ-22): клиент присылает свой курсор, получает новые сообщения вместе с обычным sync.
+    if (isset($in['chat']) && is_numeric($in['chat'])) {
+        $payload['chat'] = wf_chat_list($conn, (int) $in['chat']);
+    }
     // Общий мир (ДЛ-21): изменения других игроков в загруженных чанках (живой поток и снимок нового кольца).
     $payload['changes'] = wf_world_changes($conn, $row, $in['changes'] ?? null);
     // Быстрая доставка (РТ-07): подписанный батч созданных этим запросом изменений. Клиент-автор перешлёт его

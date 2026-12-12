@@ -1,4 +1,4 @@
-import { STATES } from './config.js';
+import { STATES, CHAT_POLL_MS } from './config.js';
 import { renderBuildId, startAutoUpdate } from './update.js';
 import { createQualityController, lowerQuality, shouldSuggestLower, getPreset } from './core/quality.js';
 import { createRendererHost, detectWebGL } from './core/renderer.js';
@@ -42,6 +42,10 @@ import { createOthers } from './entities/others.js';
 import { createOtherVillages } from './world/other-villages.js';
 import { createMapUi } from './ui/map.js';
 import { createEmoteUi } from './ui/emote.js';
+import { createChatUi } from './ui/chat-ui.js';
+import { createPlayerMenu } from './ui/player-menu.js';
+import { createTradeUi } from './ui/trade-ui.js';
+import { normalizeOffer } from './ui/trade-logic.js';
 import { S } from './ui/strings.ru.js';
 
 window.__wfBooted = true;
@@ -134,6 +138,13 @@ async function boot() {
             wg,
             start,
             onEvent(e) {
+                if (e.type === 'playerTap' && e.obj) {
+                    const pid = Number(e.obj.pid) || 0;
+                    if (pid > 0 && pid !== selfPid) {
+                        const distance = Math.hypot(e.obj.x - world.heroPos.x, e.obj.z - world.heroPos.z);
+                        playerMenu.open({ pid, name: e.obj.name, distance });
+                    }
+                }
                 if (chopFlow) chopFlow.onWorldEvent(e);
                 if (packFlow) packFlow.onWorldEvent(e);
                 if (crateFlow) crateFlow.onWorldEvent(e);
@@ -260,10 +271,11 @@ async function boot() {
     });
     hud = createHud({
         onAction(id) {
-            if (id === 'backpack') { settings.close(); notifyCenter.close(); inventory.toggle(); }
-            else if (id === 'build') { if (buildFlow && online) { settings.close(); notifyCenter.close(); inventory.close && inventory.close(); buildFlow.openCatalog(); } else notify({ text: S.build.errors.offline }); }
-            else if (id === 'map') { settings.close(); notifyCenter.close(); inventory.close && inventory.close(); emoteUi.close(); mapUi.toggle(); }
-            else if (id === 'emote') { settings.close(); notifyCenter.close(); inventory.close && inventory.close(); mapUi.close(); emoteUi.toggle(); }
+            if (id === 'backpack') { settings.close(); notifyCenter.close(); chatUi.close(); inventory.toggle(); }
+            else if (id === 'build') { if (buildFlow && online) { settings.close(); notifyCenter.close(); chatUi.close(); inventory.close && inventory.close(); buildFlow.openCatalog(); } else notify({ text: S.build.errors.offline }); }
+            else if (id === 'map') { settings.close(); notifyCenter.close(); inventory.close && inventory.close(); emoteUi.close(); chatUi.close(); mapUi.toggle(); }
+            else if (id === 'emote') { settings.close(); notifyCenter.close(); inventory.close && inventory.close(); mapUi.close(); chatUi.close(); emoteUi.toggle(); }
+            else if (id === 'chat') { settings.close(); notifyCenter.close(); inventory.close && inventory.close(); emoteUi.close(); mapUi.close(); chatUi.toggle(); }
             else if (id === 'helpers') notify({ text: S.hud.soon.helpers });
         },
         onSlot: () => { /* выбор инструмента в руку подключится вместе с рубкой (ДЛ-11) */ },
@@ -274,6 +286,261 @@ async function boot() {
     hud.setHotbar(hotbarKeys.map((k) => ({ key: k, icon: S.items[k].icon, name: S.items[k].name })));
     $('wfGear').addEventListener('click', () => notifyCenter.close());
     $('wfBell').addEventListener('click', () => settings.close());
+
+    // Общий чат города (ДЛ-22): сообщения идут через PHP, панель опрашивает chat.php, пока открыта,
+    // а когда закрыта — новые приходят вместе с sync и только поднимают значок.
+    let chatCursor = 0;
+    let chatTimer = 0;
+    const selfPid = Number(session.full && session.full.player_id) || 0;
+    const chatBadge = $('wfChatBadge');
+    const chatUi = createChatUi({
+        selfPid,
+        onSend: (text) => sendChat(text),
+        onReport: (id, reason) => reportChat(id, reason),
+        onWrite: (pid, name) => openDm(pid, name),
+        onOpen: () => { refreshChat(0); startChatPolling(); },
+        onClose: () => stopChatPolling(),
+        onUnread: (n) => {
+            if (!chatBadge) return;
+            chatBadge.hidden = n <= 0;
+            chatBadge.textContent = n > 99 ? '99+' : String(n);
+        },
+    });
+
+    function applyChat(block) {
+        if (!block) return;
+        chatUi.receive(block);
+        chatCursor = chatUi.cursor;
+    }
+
+    async function refreshChat(after) {
+        if (!online) { chatUi.setStatus(S.chat.offline, true); return; }
+        const res = await apiCall('chat', { method: 'GET', query: { after: Math.max(0, Number(after) || 0) } });
+        if (!res.ok) { chatUi.setStatus(S.chat.error, true); return; }
+        applyChat(res.data);
+    }
+
+    async function sendChat(text) {
+        if (!online) { chatUi.fail('network'); return; }
+        const res = await apiCall('chat', { method: 'POST', body: { text } });
+        if (!res.ok) { chatUi.fail(res.error, res.message); return; }
+        chatUi.sent(res.data && res.data.message);
+        chatCursor = Math.max(chatCursor, Number(res.data && res.data.cursor) || 0);
+    }
+
+    async function reportChat(id, reason) {
+        if (!id) return;
+        const res = await apiCall('chat', { method: 'POST', body: { report: id, reason } });
+        if (!res.ok) { notify({ text: res.message || S.chat.error }); return; }
+        notify({ text: S.chat.reported });
+    }
+
+    function startChatPolling() {
+        stopChatPolling();
+        chatTimer = window.setInterval(() => { if (chatUi.isOpen) refreshChat(chatCursor); }, CHAT_POLL_MS);
+    }
+
+    function stopChatPolling() {
+        if (chatTimer) { clearInterval(chatTimer); chatTimer = 0; }
+    }
+
+    /** «Написать» из игры: открываем существующий кликер на переписке (?dm=). */
+    function openDm(pid, name) {
+        const target = Number(pid) || 0;
+        if (!target) return;
+        const url = new URL('../../pages/clicker/index.html', location.href);
+        url.searchParams.set('dm', String(target));
+        if (name) url.searchParams.set('dmname', String(name).slice(0, 60));
+        window.location.href = url.toString();
+    }
+
+    // Меню игрока и обмен (ДЛ-22). Тап по чужому бобру открывает «Написать» и «Обмен»;
+    // окно обмена собирает предложение, а проводит его сервер одной транзакцией.
+    const itemMeta = (key) => S.items[key] || { name: key, icon: '📦' };
+    const playerMenu = createPlayerMenu({
+        onWrite: (pid, name) => openDm(pid, name),
+        onTrade: (pid) => startTrade(pid),
+    });
+    let tradeView = null;
+    let tradePending = null;
+    let tradeBusy = false;
+    let tradeSetTimer = 0;
+    let tradePollTimer = 0;
+    let tradeDoneNotified = false;
+    const tradeUi = createTradeUi({
+        meta: itemMeta,
+        onOffer: (offer) => queueTradeOffer(offer),
+        onReady: () => readyTrade(),
+        onCancel: () => cancelTrade(),
+        onClose: () => stopTradePolling(),
+    });
+
+    function currentPack() {
+        return crateFlow && crateFlow.pack ? { ...crateFlow.pack } : {};
+    }
+
+    function currentCoins() {
+        return hud && hud.values ? Number(hud.values.coins) || 0 : 0;
+    }
+
+    function tradeErrorText(res) {
+        const map = {
+            too_far: S.trade.too_far,
+            no_space: S.trade.no_space,
+            no_items: S.trade.no_items,
+            trade_limit: S.trade.trade_limit,
+            conflict: S.trade.conflict,
+            network: S.trade.error,
+            timeout: S.trade.error,
+        };
+        return map[res && res.error] || (res && res.message) || S.trade.error;
+    }
+
+    async function startTrade(pid) {
+        if (!online) { notify({ text: S.trade.offline }); return; }
+        const res = await apiCall('trade', { method: 'POST', body: { op: 'start', player: Number(pid) || 0 } });
+        if (!res.ok) { notify({ text: tradeErrorText(res) }); return; }
+        openTrade(res.data.trade);
+    }
+
+    function openTrade(view) {
+        if (!view) return;
+        tradeView = view;
+        tradePending = null;
+        tradeBusy = false;
+        tradeDoneNotified = false;
+        tradeUi.open(view, currentPack(), currentCoins(), { authoritative: true });
+        startTradePolling();
+    }
+
+    function queueTradeOffer(offer) {
+        tradePending = normalizeOffer(offer);
+        if (tradeSetTimer) clearTimeout(tradeSetTimer);
+        tradeSetTimer = window.setTimeout(() => { tradeSetTimer = 0; flushTradeSet(); }, 400);
+    }
+
+    async function flushTradeSet() {
+        if (!tradeView || tradeView.state !== 'open' || tradeBusy || !tradePending) return;
+        const offer = tradePending;
+        tradePending = null;
+        tradeBusy = true;
+        const res = await apiCall('trade', { method: 'POST', body: { op: 'set', id: tradeView.id, version: tradeView.version, offer } });
+        tradeBusy = false;
+        if (res.ok) {
+            tradeView = res.data.trade;
+            // Если игрок уже поправил предложение ещё раз, не затираем его черновик ответом.
+            tradeUi.apply(tradeView, { authoritative: !tradePending, packItems: currentPack(), coins: currentCoins() });
+        } else if (res.error === 'conflict' && res.extra && res.extra.trade) {
+            tradeView = res.extra.trade;
+            tradePending = null;
+            tradeUi.apply(tradeView, { authoritative: true, packItems: currentPack(), coins: currentCoins() });
+            notify({ text: S.trade.conflict });
+        } else {
+            tradePending = null;
+            tradeUi.setStatus(tradeErrorText(res), 'error');
+        }
+        if (tradePending) flushTradeSet();
+    }
+
+    async function readyTrade() {
+        if (!tradeView || tradeView.state !== 'open' || tradeBusy) return;
+        if (tradeSetTimer) { clearTimeout(tradeSetTimer); tradeSetTimer = 0; }
+        if (tradePending) await flushTradeSet();
+        if (!tradeView || tradeView.state !== 'open' || tradeBusy || tradePending) return;
+        const res = await apiCall('trade', { method: 'POST', body: { op: 'ready', id: tradeView.id, version: tradeView.version } });
+        if (res.ok) {
+            tradeView = res.data.trade;
+            tradeUi.apply(tradeView, { authoritative: true, packItems: currentPack(), coins: currentCoins() });
+            if (res.data.committed) onTradeDone();
+        } else if (res.extra && res.extra.trade) {
+            tradeView = res.extra.trade;
+            tradePending = null;
+            tradeUi.apply(tradeView, { authoritative: true, packItems: currentPack(), coins: currentCoins() });
+            tradeUi.setStatus(tradeErrorText(res), 'error');
+        } else {
+            tradeUi.setStatus(tradeErrorText(res), 'error');
+        }
+    }
+
+    function onTradeDone() {
+        if (!tradeDoneNotified) {
+            tradeDoneNotified = true;
+            notify({ text: S.trade.done });
+        }
+        stopTradePolling();
+        if (sync) sync.flush();
+    }
+
+    async function cancelTrade() {
+        stopTradePolling();
+        if (tradeView && tradeView.state === 'open') {
+            await apiCall('trade', { method: 'POST', body: { op: 'cancel', id: tradeView.id } });
+        }
+        tradeUi.close();
+        tradeView = null;
+        tradePending = null;
+        tradeDoneNotified = false;
+    }
+
+    async function tradeGet() {
+        if (!tradeView || tradeBusy) return;
+        const id = tradeView.id;
+        const res = await apiCall('trade', { method: 'POST', body: { op: 'get', id } });
+        if (!res.ok) {
+            if (res.error === 'bad_state') {
+                stopTradePolling();
+                tradeUi.setStatus(tradeErrorText(res), 'error');
+            }
+            return;
+        }
+        const view = res.data.trade;
+        tradeView = view;
+        if (view.state !== 'open') {
+            stopTradePolling();
+            tradePending = null;
+            tradeUi.apply(view, { authoritative: true, packItems: currentPack(), coins: currentCoins() });
+            if (view.state === 'done') onTradeDone();
+            else if (view.state === 'expired') notify({ text: S.trade.expired });
+            return;
+        }
+        if (!tradePending) tradeUi.apply(view, { packItems: currentPack(), coins: currentCoins() });
+    }
+
+    function startTradePolling() {
+        stopTradePolling();
+        tradePollTimer = window.setInterval(() => { if (tradeUi.isOpen) tradeGet(); }, 2000);
+    }
+
+    function stopTradePolling() {
+        if (tradePollTimer) { clearInterval(tradePollTimer); tradePollTimer = 0; }
+    }
+
+    // Цели для тапа по чужим бобрам: держим в сцене только тех, кто рядом (до 45 м).
+    const playerTargets = new Map();
+    function syncPlayerTargets() {
+        const seen = new Set();
+        const hero = world.heroPos;
+        for (const p of othersLayer.list()) {
+            const dist = Math.hypot(p.x - hero.x, p.z - hero.z);
+            if (dist > 45) continue;
+            const id = 'player:' + p.id;
+            seen.add(id);
+            world.addTarget({
+                id, kind: 'player', pid: p.id, name: p.name,
+                x: p.x, y: world.groundY(p.x, p.z), z: p.z,
+                h: 1.6, r: 0.45, pickR: 1.15, reach: 1.4,
+            });
+        }
+        for (const id of [...playerTargets.keys()]) {
+            if (seen.has(id)) continue;
+            world.removeTarget(id);
+            playerTargets.delete(id);
+        }
+        for (const p of othersLayer.list()) {
+            const id = 'player:' + p.id;
+            if (seen.has(id)) playerTargets.set(id, p);
+        }
+    }
 
     // Рубка (ДЛ-11): шкала над деревом, действие chop_done, разбор ответа сервера.
     let lastEnergy = session.full && session.full.state ? Number(session.full.state.energy) : null;
@@ -436,6 +703,7 @@ async function boot() {
             const phpFrame = presence.advance(at);
             const nearFrame = mergeFrames(rtPresence.advance(at), phpFrame);
             othersLayer.update(nearFrame, dt);
+            syncPlayerTargets();
             villageLayer.set(phpFrame.villages);
             if (chopFlow) chopFlow.update(); if (packFlow) packFlow.update(); if (uprootFlow) uprootFlow.update(); if (buildFlow) buildFlow.update(); if (tutorialFlow) tutorialFlow.update();
         },
@@ -621,10 +889,12 @@ async function boot() {
             getEmote: () => { const e = pendingEmote; pendingEmote = ''; return e; },
             getRt: () => rt,
             getChanges: () => changeFeed.request(world.chunks.loadedBounds()),
+            getChat: () => chatCursor,
             isHidden: () => document.hidden,
             onState: (st) => { lastEnergy = Number(st.energy); applyLightState(st, { hud, inventory, crate: crateFlow, build: buildFlow }); energyFlow.onState(st); },
             onSaplings: (list) => gardenFlow.setSaplings(list),
             onNear: (near, at) => { presence.applyNear(near, at); mapUi.learn(presence.villages, at); },
+            onChat: (block) => applyChat(block),
             onChanges: (block) => {
                 const { list, boxList } = changeFeed.apply(block);
                 applyWorldChanges(list, changeCtx);

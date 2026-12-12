@@ -69,6 +69,11 @@
 <link rel="modulepreload" href="./src/world/buildings.js">
 <link rel="modulepreload" href="./src/world/build-flow.js">
 <link rel="modulepreload" href="./src/ui/build-ui.js">
+<link rel="modulepreload" href="./src/ui/chat-logic.js">
+<link rel="modulepreload" href="./src/ui/chat-ui.js">
+<link rel="modulepreload" href="./src/ui/player-menu.js">
+<link rel="modulepreload" href="./src/ui/trade-logic.js">
+<link rel="modulepreload" href="./src/ui/trade-ui.js">
 <link rel="stylesheet" href="./src/ui/ui.css">
 <style>
 :root {
@@ -310,6 +315,7 @@ html, body {
     <button type="button" class="wf-qbtn" data-action="build" aria-label="Строить">🔨</button>
     <button type="button" class="wf-qbtn" data-action="map" aria-label="Карта">🗺️</button>
     <button type="button" class="wf-qbtn" data-action="emote" aria-label="Эмоции">😊</button>
+    <button type="button" class="wf-qbtn" data-action="chat" aria-label="Чат города">💬<span class="wf-badge-dot" id="wfChatBadge" hidden></span></button>
     <button type="button" class="wf-qbtn" data-action="helpers" aria-label="Помощники">🦫</button>
 </div>
 <div class="wf-hotbar" id="wfHotbar" role="group" aria-label="Быстрые слоты" hidden></div>

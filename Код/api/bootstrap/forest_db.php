@@ -10,7 +10,7 @@
 
 require_once __DIR__ . '/db.php';
 
-const FOREST_SCHEMA_VERSION = 6;
+const FOREST_SCHEMA_VERSION = 7;
 
 /** Конфиг баланса (Код/api/forest/config.php), читается один раз за запрос. */
 function forest_config($path = null)
@@ -67,6 +67,7 @@ function forest_expected_tables()
         'forest_ratings' => 3, 'forest_seasons' => 3, 'forest_event_log' => 3,
         'forest_admins' => 4,
         'forest_rt_receipts' => 6,
+        'forest_player_trades' => 7, 'forest_trade_log' => 7,
     ];
 }
 
@@ -136,6 +137,7 @@ function forest_ensure_schema($conn)
             4 => 'forest_migration_4',
             5 => 'forest_migration_5',
             6 => 'forest_migration_6',
+            7 => 'forest_migration_7',
         ];
 
         foreach ($migrations as $version => $fn) {
@@ -496,4 +498,51 @@ function forest_migration_6($conn)
         KEY `idx_forest_rt_pid` (`pid`, `typ`, `ts`),
         KEY `idx_forest_rt_ts` (`ts`)
     ){$t}", 'forest_rt_receipts');
+}
+
+/**
+ * Миграция 7: обмен между игроками (ДЛ-22) — сессия с двусторонним подтверждением и журнал обменов.
+ * Пара игроков хранится в порядке инициатор → партнёр, но сторона ('a'/'b') в ответе считается по зрителю.
+ */
+function forest_migration_7($conn)
+{
+    $t = FOREST_TABLE_TAIL;
+
+    forest_ddl($conn, "CREATE TABLE IF NOT EXISTS `forest_player_trades` (
+        `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        `initiator_id` INT NOT NULL,
+        `partner_id` INT NOT NULL,
+        `state` VARCHAR(12) NOT NULL DEFAULT 'open',
+        `version` INT UNSIGNED NOT NULL DEFAULT 1,
+        `a_json` TEXT NOT NULL,
+        `b_json` TEXT NOT NULL,
+        `a_ok` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+        `b_ok` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+        `created_at` INT UNSIGNED NOT NULL,
+        `updated_at` INT UNSIGNED NOT NULL,
+        `done_at` INT UNSIGNED NOT NULL DEFAULT 0,
+        KEY `idx_forest_trade_initiator` (`initiator_id`, `state`, `updated_at`),
+        KEY `idx_forest_trade_partner` (`partner_id`, `state`, `updated_at`)
+    ){$t}", 'forest_player_trades');
+
+    forest_ddl($conn, "CREATE TABLE IF NOT EXISTS `forest_trade_log` (
+        `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        `trade_id` BIGINT UNSIGNED NOT NULL,
+        `player_id` INT NOT NULL,
+        `partner_id` INT NOT NULL,
+        `side` CHAR(1) NOT NULL,
+        `items_json` TEXT NULL,
+        `coins` BIGINT NOT NULL DEFAULT 0,
+        `same_owner` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+        `ts` INT UNSIGNED NOT NULL,
+        KEY `idx_forest_trade_log_player` (`player_id`, `ts`),
+        KEY `idx_forest_trade_log_trade` (`trade_id`)
+    ){$t}", 'forest_trade_log');
+
+    // Суточные и 10-секундные лимиты чата считают сообщения игрока: без индекса это скан всей ленты.
+    if (!bober_index_exists($conn, 'forest_chat', 'idx_forest_chat_player')) {
+        if (!$conn->query('ALTER TABLE `forest_chat` ADD INDEX `idx_forest_chat_player` (`player_id`, `ts`)')) {
+            throw new RuntimeException('Не удалось добавить индекс чата: ' . $conn->error);
+        }
+    }
 }

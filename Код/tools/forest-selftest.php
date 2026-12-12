@@ -8,6 +8,8 @@ require_once dirname(__DIR__) . '/api/forest/lib/common.php';
 require_once dirname(__DIR__) . '/api/forest/lib/player.php';
 require_once dirname(__DIR__) . '/api/forest/lib/sync.php';
 require_once dirname(__DIR__) . '/api/forest/lib/presence.php';
+require_once dirname(__DIR__) . '/api/forest/lib/chat.php';
+require_once dirname(__DIR__) . '/api/forest/lib/trade.php';
 
 header('Content-Type: text/html; charset=utf-8');
 header('X-Robots-Tag: noindex, nofollow');
@@ -1450,6 +1452,216 @@ wf_st_test($results, 'Мир (ДЛ-21): защита деревни 40 м на �
         $clean();
     }
     return ['0 расхождений', count($bad) ? implode(', ', $bad) : '0 расхождений'];
+});
+
+wf_st_test($results, 'Чат (ДЛ-22): отправка, история, мут и жалоба на тестовых игроках', function () use ($conn) {
+    $a = 2147000030;
+    $b = 2147000031;
+    $now = time();
+    $ids = $a . ',' . $b;
+    $clean = function () use ($conn, $ids) {
+        $conn->query('DELETE FROM `forest_chat` WHERE `player_id` IN (' . $ids . ')');
+        $conn->query("DELETE FROM `forest_log` WHERE `player_id` IN (" . $ids . ") AND `kind` = 'chat_report'");
+        $conn->query('DELETE FROM `player_dm_admin_mutes` WHERE `user_id` IN (' . $ids . ')');
+        $conn->query('DELETE FROM `forest_players` WHERE `player_id` IN (' . $ids . ')');
+    };
+    $clean();
+    $bad = [];
+    try {
+        $nameA = 'Чат А';
+        $nameB = 'Чат Б';
+        $x = 300.0;
+        $z = 300.0;
+        $xp = 0;
+        $stmt = $conn->prepare('INSERT INTO `forest_players` (`player_id`, `village_name`, `spawn_x`, `spawn_z`, `pos_x`, `pos_z`, `xp`, `created_at`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+        if (!$stmt) { throw new RuntimeException('нет подготовки игроков'); }
+        $stmt->bind_param('isddddii', $a, $nameA, $x, $z, $x, $z, $xp, $now);
+        $stmt->execute();
+        $stmt->bind_param('isddddii', $b, $nameB, $x, $z, $x, $z, $xp, $now);
+        $stmt->execute();
+        $stmt->close();
+        $rowA = wf_player_row($conn, $a);
+        if (!$rowA) { throw new RuntimeException('игрок не создался'); }
+
+        $sent = wf_chat_send($conn, $rowA, "  Привет \n  лес  ", $now);
+        if (empty($sent['ok'])) { $bad[] = 'отправка: ' . ($sent['error'] ?? '?'); }
+        $id = empty($sent['ok']) ? 0 : (int) $sent['message']['id'];
+        if ($id < 1) { $bad[] = 'нет id'; }
+        if (!empty($sent['ok']) && $sent['message']['text'] !== 'Привет лес') { $bad[] = 'фильтр: ' . $sent['message']['text']; }
+        $empty = wf_chat_send($conn, $rowA, "  \n  ", $now);
+        if (!empty($empty['ok'])) { $bad[] = 'пустое принято'; }
+
+        $page = wf_chat_list($conn, max(0, $id - 1));
+        $found = null;
+        foreach ($page['list'] as $m) { if ((int) $m['id'] === $id) { $found = $m; break; } }
+        if ($found === null) { $bad[] = 'нет в истории'; }
+        elseif ($found['name'] !== $nameA) { $bad[] = 'имя: ' . $found['name']; }
+        $after = wf_chat_list($conn, $id);
+        foreach ($after['list'] as $m) { if ((int) $m['id'] === $id) { $bad[] = 'старое после курсора'; } }
+
+        $self = wf_chat_report($conn, $a, $id, 'сам', $now);
+        if (!empty($self['ok'])) { $bad[] = 'своя жалоба прошла'; }
+        $rep = wf_chat_report($conn, $b, $id, 'спам', $now);
+        if (empty($rep['ok'])) { $bad[] = 'жалоба: ' . ($rep['error'] ?? '?'); }
+        else {
+            $res = $conn->query("SELECT `data_json` FROM `forest_log` WHERE `player_id` = " . $b . " AND `kind` = 'chat_report' ORDER BY `id` DESC LIMIT 1");
+            $log = $res ? $res->fetch_row() : null;
+            $data = $log ? json_decode((string) $log[0], true) : null;
+            if (!is_array($data) || (int) ($data['message_id'] ?? 0) !== $id || (string) ($data['text'] ?? '') !== 'Привет лес') {
+                $bad[] = 'журнал жалобы';
+            }
+        }
+
+        $conn->query("INSERT INTO `player_dm_admin_mutes` (`user_id`, `scope`, `reason`) VALUES (" . $a . ", 'all', 'тест')");
+        if (!wf_chat_is_muted($conn, $a)) { $bad[] = 'мут не виден'; }
+        $muted = wf_chat_send($conn, $rowA, 'ещё одно', $now);
+        if (!empty($muted['ok']) || (string) ($muted['error'] ?? '') !== 'forbidden') { $bad[] = 'мут не сработал'; }
+    } finally {
+        $clean();
+    }
+    return ['0 расхождений', $bad ? implode(', ', $bad) : '0 расхождений'];
+});
+
+wf_st_test($results, 'Обмен (ДЛ-22): двустороннее подтверждение проводит вещи и монеты', function () use ($conn) {
+    $a = 2147000032;
+    $b = 2147000033;
+    $now = time();
+    $ids = $a . ',' . $b;
+    $clean = function () use ($conn, $ids) {
+        $conn->query('DELETE FROM `forest_player_trades` WHERE `initiator_id` IN (' . $ids . ') OR `partner_id` IN (' . $ids . ')');
+        $conn->query('DELETE FROM `forest_trade_log` WHERE `player_id` IN (' . $ids . ') OR `partner_id` IN (' . $ids . ')');
+        $conn->query('DELETE FROM `forest_inventory` WHERE `player_id` IN (' . $ids . ')');
+        $conn->query('DELETE FROM `forest_players` WHERE `player_id` IN (' . $ids . ')');
+    };
+    $clean();
+    $bad = [];
+    try {
+        $nameA = 'Обмен А';
+        $nameB = 'Обмен Б';
+        $xa = 400.0; $za = 400.0; $xb = 405.0; $zb = 400.0; $xp = 0; $coins = 1000;
+        $stmt = $conn->prepare('INSERT INTO `forest_players` (`player_id`, `village_name`, `spawn_x`, `spawn_z`, `pos_x`, `pos_z`, `xp`, `created_at`, `last_seen`, `coins`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        if (!$stmt) { throw new RuntimeException('нет подготовки игроков'); }
+        $stmt->bind_param('isddddiiii', $a, $nameA, $xa, $za, $xa, $za, $xp, $now, $now, $coins);
+        $stmt->execute();
+        $stmt->bind_param('isddddiiii', $b, $nameB, $xb, $zb, $xb, $zb, $xp, $now, $now, $coins);
+        $stmt->execute();
+        $stmt->close();
+        wf_pack_add($conn, $a, 'log', 5);
+        wf_pack_add($conn, $b, 'ore', 3);
+
+        $rowA = wf_player_row($conn, $a);
+        $rowB = wf_player_row($conn, $b);
+        if (!$rowA || !$rowB) { throw new RuntimeException('игроки не создались'); }
+
+        $open = wf_trade_open($conn, $rowA, $b, $now);
+        if (empty($open['ok'])) { throw new RuntimeException('обмен не открылся: ' . ($open['error'] ?? '?')); }
+        $trade = $open['trade'];
+        $id = (int) $trade['id'];
+        $v = (int) $trade['version'];
+
+        $s1 = wf_trade_set($conn, $a, $id, $v, ['items' => ['log' => 2], 'coins' => 100], $now);
+        if (empty($s1['ok'])) { throw new RuntimeException('предложение А: ' . ($s1['error'] ?? '?')); }
+        $s2 = wf_trade_set($conn, $b, $id, (int) $s1['trade']['version'], ['items' => ['ore' => 1], 'coins' => 0], $now);
+        if (empty($s2['ok'])) { throw new RuntimeException('предложение Б: ' . ($s2['error'] ?? '?')); }
+        $v2 = (int) $s2['trade']['version'];
+
+        $r1 = wf_trade_ready($conn, $a, $id, $v2, $now);
+        if (empty($r1['ok']) || !empty($r1['committed'])) { $bad[] = 'раннее проведение'; }
+        $r2 = wf_trade_ready($conn, $b, $id, $v2, $now);
+        if (empty($r2['ok']) || empty($r2['committed'])) { $bad[] = 'обмен не провёлся'; }
+        elseif ((string) $r2['trade']['state'] !== 'done') { $bad[] = 'состояние: ' . $r2['trade']['state']; }
+
+        $packA = wf_player_pack($conn, $a)['items'];
+        $packB = wf_player_pack($conn, $b)['items'];
+        if ((int) ($packA['log'] ?? 0) !== 3 || (int) ($packA['ore'] ?? 0) !== 1) { $bad[] = 'рюкзак А'; }
+        if ((int) ($packB['ore'] ?? 0) !== 2 || (int) ($packB['log'] ?? 0) !== 2) { $bad[] = 'рюкзак Б'; }
+
+        $afterA = wf_player_row($conn, $a);
+        $afterB = wf_player_row($conn, $b);
+        if ((int) $afterA['coins'] !== 900 || (int) $afterB['coins'] !== 1100) { $bad[] = 'монеты'; }
+
+        $logs = (int) $conn->query('SELECT COUNT(*) FROM `forest_trade_log` WHERE `trade_id` = ' . $id)->fetch_row()[0];
+        if ($logs !== 2) { $bad[] = 'журнал: ' . $logs; }
+    } finally {
+        $clean();
+    }
+    return ['0 расхождений', $bad ? implode(', ', $bad) : '0 расхождений'];
+});
+
+wf_st_test($results, 'Обмен (ДЛ-22): версия, место, монеты и разрыв отклоняются', function () use ($conn) {
+    $a = 2147000034;
+    $b = 2147000035;
+    $now = time();
+    $ids = $a . ',' . $b;
+    $clean = function () use ($conn, $ids) {
+        $conn->query('DELETE FROM `forest_player_trades` WHERE `initiator_id` IN (' . $ids . ') OR `partner_id` IN (' . $ids . ')');
+        $conn->query('DELETE FROM `forest_trade_log` WHERE `player_id` IN (' . $ids . ') OR `partner_id` IN (' . $ids . ')');
+        $conn->query('DELETE FROM `forest_inventory` WHERE `player_id` IN (' . $ids . ')');
+        $conn->query('DELETE FROM `forest_players` WHERE `player_id` IN (' . $ids . ')');
+    };
+    $clean();
+    $bad = [];
+    try {
+        $nameA = 'Отказ А';
+        $nameB = 'Отказ Б';
+        $xa = 500.0; $za = 500.0; $xb = 505.0; $zb = 500.0; $xp = 0; $coins = 1000;
+        $stmt = $conn->prepare('INSERT INTO `forest_players` (`player_id`, `village_name`, `spawn_x`, `spawn_z`, `pos_x`, `pos_z`, `xp`, `created_at`, `last_seen`, `coins`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        if (!$stmt) { throw new RuntimeException('нет подготовки игроков'); }
+        $stmt->bind_param('isddddiiii', $a, $nameA, $xa, $za, $xa, $za, $xp, $now, $now, $coins);
+        $stmt->execute();
+        $stmt->bind_param('isddddiiii', $b, $nameB, $xb, $zb, $xb, $zb, $xp, $now, $now, $coins);
+        $stmt->execute();
+        $stmt->close();
+        wf_pack_add($conn, $a, 'log', 3);
+
+        $rowA = wf_player_row($conn, $a);
+        if (!$rowA) { throw new RuntimeException('игрок не создался'); }
+        $open = wf_trade_open($conn, $rowA, $b, $now);
+        if (empty($open['ok'])) { throw new RuntimeException('обмен не открылся: ' . ($open['error'] ?? '?')); }
+        $id = (int) $open['trade']['id'];
+        $v = (int) $open['trade']['version'];
+
+        $stale = wf_trade_set($conn, $a, $id, $v + 5, [], $now);
+        if ((string) ($stale['error'] ?? '') !== 'conflict') { $bad[] = 'версия: ' . ($stale['error'] ?? 'нет'); }
+
+        // Место: А выкладывает 500 брёвен, которых у него нет.
+        $s1 = wf_trade_set($conn, $a, $id, $v, ['items' => ['log' => 500], 'coins' => 0], $now);
+        if (empty($s1['ok'])) { throw new RuntimeException('предложение: ' . ($s1['error'] ?? '?')); }
+        $v1 = (int) $s1['trade']['version'];
+        $r1 = wf_trade_ready($conn, $a, $id, $v1, $now);
+        if (empty($r1['ok']) || !empty($r1['committed'])) { $bad[] = 'готовность А'; }
+        $r2 = wf_trade_ready($conn, $b, $id, $v1, $now);
+        if ((string) ($r2['error'] ?? '') !== 'no_space') { $bad[] = 'место: ' . ($r2['error'] ?? 'нет'); }
+        $trade = wf_trade_row($conn, $id);
+        if ((string) $trade['state'] !== 'open' || !empty($trade['a_ok']) || !empty($trade['b_ok'])) { $bad[] = 'флаги после отказа'; }
+
+        // Монеты: А выкладывает больше, чем у него есть.
+        $v2 = (int) $trade['version'];
+        $s2 = wf_trade_set($conn, $a, $id, $v2, ['items' => [], 'coins' => 100000], $now);
+        if (empty($s2['ok'])) { throw new RuntimeException('монеты: ' . ($s2['error'] ?? '?')); }
+        $v3 = (int) $s2['trade']['version'];
+        $r3 = wf_trade_ready($conn, $a, $id, $v3, $now);
+        if (empty($r3['ok'])) { $bad[] = 'готовность А2'; }
+        $r4 = wf_trade_ready($conn, $b, $id, $v3, $now);
+        if ((string) ($r4['error'] ?? '') !== 'no_items') { $bad[] = 'монеты: ' . ($r4['error'] ?? 'нет'); }
+
+        // Разрыв: Б уходит далеко, обмен не проводится.
+        $trade = wf_trade_row($conn, $id);
+        $v4 = (int) $trade['version'];
+        $s3 = wf_trade_set($conn, $a, $id, $v4, ['items' => [], 'coins' => 0], $now);
+        if (empty($s3['ok'])) { throw new RuntimeException('сброс: ' . ($s3['error'] ?? '?')); }
+        $v5 = (int) $s3['trade']['version'];
+        $conn->query('UPDATE `forest_players` SET `pos_x` = 900000 WHERE `player_id` = ' . $b);
+        $r5 = wf_trade_ready($conn, $a, $id, $v5, $now);
+        if (empty($r5['ok'])) { $bad[] = 'готовность А3'; }
+        $r6 = wf_trade_ready($conn, $b, $id, $v5, $now);
+        if ((string) ($r6['error'] ?? '') !== 'too_far') { $bad[] = 'разрыв: ' . ($r6['error'] ?? 'нет'); }
+        $trade = wf_trade_row($conn, $id);
+        if ((string) $trade['state'] !== 'open') { $bad[] = 'закрылся раньше времени'; }
+    } finally {
+        $clean();
+    }
+    return ['0 расхождений', $bad ? implode(', ', $bad) : '0 расхождений'];
 });
 
 wf_st_test($results, 'Мир: время сверки векторов, секунд' . ($wfQuick ? ' (режим quick)' : ' (полный прогон)'), function () use ($wfStarted) {

@@ -23535,6 +23535,42 @@ console.log('Настройки античита:', clickDetector.config);
         });
     }
 
+    // Дикий Лес (ДЛ-22): «Написать» из чата города открывает переписку по ?dm=<id>&dmname=<имя>.
+    (function handleDmDeepLink() {
+        let params;
+        try {
+            params = new URLSearchParams(window.location.search);
+        } catch (e) {
+            return;
+        }
+        const targetId = Number(params.get('dm')) || 0;
+        if (!targetId) {
+            return;
+        }
+        const targetLogin = String(params.get('dmname') || 'Игрок').slice(0, 60);
+        let tries = 0;
+        const timer = window.setInterval(() => {
+            tries += 1;
+            const me = (typeof userId === 'undefined') ? null : userId;
+            if (me) {
+                window.clearInterval(timer);
+                if (Number(me) !== targetId) {
+                    openDmConversation({ otherUserId: targetId, otherLogin: targetLogin });
+                }
+                params.delete('dm');
+                params.delete('dmname');
+                const rest = params.toString();
+                try {
+                    window.history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+                } catch (e) {
+                    // старый WebView может не дать history API: ссылка останется, это не мешает
+                }
+            } else if (tries > 120) {
+                window.clearInterval(timer);
+            }
+        }, 250);
+    })();
+
     // Периодически обновляем список личных переписок (непрочитанные/новые сообщения)
     window.setInterval(refreshDmConversationsList, 20000);
 })();

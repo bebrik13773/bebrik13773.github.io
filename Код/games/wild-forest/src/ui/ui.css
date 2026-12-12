@@ -315,3 +315,124 @@
 .wf-buildpanel-fill { height: 100%; width: 100%; transform-origin: left; transform: scaleX(0); background: #f2b441; transition: transform .15s linear; }
 .wf-buildpanel-hint { font-size: 13px; color: var(--muted); min-height: 1.2em; }
 .wf-buildpanel .wf-btn { min-height: 44px; }
+
+/* Общий чат города (ДЛ-22) */
+.wf-chat {
+    position: fixed;
+    inset: 0;
+    z-index: 18;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: calc(10px + var(--sat)) 10px calc(10px + var(--sab));
+    background: rgba(4, 10, 6, 0.55);
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 0.16s ease-out, visibility 0.16s;
+}
+.wf-chat.is-open { visibility: visible; opacity: 1; }
+.wf-chat-box {
+    width: min(420px, 100%);
+    height: min(72vh, 520px);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: rgba(20, 44, 30, 0.98);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.wf-chat-head { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.wf-chat-head b { flex: 1; }
+.wf-chat-head .wf-iconbtn { width: 38px; height: 38px; }
+.wf-chat-status { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.wf-chat-status.is-error { color: #f08a7b; }
+.wf-chat-log { flex: 1; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; padding-right: 2px; overscroll-behavior: contain; }
+.wf-chat-empty { margin: auto; color: var(--muted); font-size: 14px; text-align: center; }
+.wf-chat-msg { padding: 7px 9px; border: 1px solid transparent; border-radius: 12px; background: var(--card); }
+.wf-chat-msg.is-own { border-color: rgba(107, 209, 111, 0.35); background: rgba(107, 209, 111, 0.12); }
+.wf-chat-msg.is-picked { border-color: #f2b441; }
+.wf-chat-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; font-size: 12px; color: var(--muted); }
+.wf-chat-meta time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.wf-chat-name { padding: 0; border: 0; background: none; color: #bfe3a8; font: inherit; font-weight: 700; cursor: pointer; }
+.wf-chat-name:active { opacity: 0.7; }
+.wf-chat-text { font-size: 14px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wf-chat-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: rgba(0, 0, 0, 0.18); }
+.wf-chat-pick[hidden] { display: none; }
+.wf-chat-pick .wf-btn { min-height: 36px; padding: 4px 10px; font-size: 13px; }
+.wf-chat-pick-name { flex: 1 1 100%; font-size: 13px; font-weight: 600; }
+.wf-chat-reason { flex: 1 1 100%; min-height: 38px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); font: inherit; font-size: 14px; }
+.wf-chat-form { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: end; }
+.wf-chat-form textarea { min-height: 42px; max-height: 110px; resize: none; padding: 9px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); font: inherit; font-size: 14px; }
+.wf-chat-count { margin-top: -4px; font-size: 11px; color: var(--muted); text-align: right; }
+.wf-chat-form .wf-btn { grid-column: 2 / 3; grid-row: 1 / 3; min-height: 44px; }
+
+/* Меню чужого игрока (ДЛ-22) */
+.wf-player-menu {
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 10px calc(10px + var(--sar)) calc(var(--hotbar-h) + 16px + var(--sab)) calc(10px + var(--sal));
+    background: rgba(4, 10, 6, 0.4);
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 0.15s ease-out, visibility 0.15s;
+}
+.wf-player-menu.is-open { visibility: visible; opacity: 1; }
+.wf-player-box { width: min(340px, 100%); padding: 12px; border: 1px solid var(--line); border-radius: 16px; background: rgba(20, 44, 30, 0.98); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.wf-player-head { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.wf-player-head b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-player-head .wf-iconbtn { width: 38px; height: 38px; }
+.wf-player-dist { margin: 4px 0 10px; font-size: 13px; color: var(--muted); }
+.wf-player-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.wf-player-actions .wf-btn { min-height: 44px; }
+.wf-player-actions .wf-btn:disabled { opacity: 0.45; }
+
+/* Обмен между игроками (ДЛ-22) */
+.wf-trade {
+    position: fixed;
+    inset: 0;
+    z-index: 21;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: calc(8px + var(--sat)) 8px calc(8px + var(--sab));
+    background: rgba(4, 10, 6, 0.6);
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 0.16s ease-out, visibility 0.16s;
+}
+.wf-trade.is-open { visibility: visible; opacity: 1; }
+.wf-trade-box { width: min(520px, 100%); max-height: min(84vh, 640px); display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 16px; background: rgba(20, 44, 30, 0.98); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.wf-trade-head { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.wf-trade-head b { flex: 1; }
+.wf-trade-head .wf-iconbtn { width: 38px; height: 38px; }
+.wf-trade-time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wf-trade-status { margin: 0; min-height: 1.2em; font-size: 13px; color: var(--muted); }
+.wf-trade-status[data-kind="done"], .wf-trade-status[data-kind="ready"] { color: #8bdd8e; }
+.wf-trade-status[data-kind="error"] { color: #f08a7b; }
+.wf-trade-cols { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-height: 0; }
+.wf-trade-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: rgba(0, 0, 0, 0.16); }
+.wf-trade-side h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+.wf-trade-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; min-height: 40px; }
+.wf-trade-empty { margin: auto; font-size: 12px; color: var(--muted); text-align: center; }
+.wf-trade-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; }
+.wf-trade-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-trade-stepper { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.wf-trade-stepper button, .wf-trade-max { min-width: 30px; min-height: 30px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.wf-trade-stepper b { min-width: 18px; text-align: center; font-size: 13px; }
+.wf-trade-max { padding: 0 8px; }
+.wf-trade-coins { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; }
+.wf-trade-coins input { width: 90px; min-height: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 14px; }
+.wf-trade-foot { display: flex; gap: 8px; }
+.wf-trade-foot .wf-btn { flex: 1; min-height: 46px; }
+.wf-trade-foot .wf-btn.is-on { border-color: #8bdd8e; color: #8bdd8e; }
+.wf-trade-foot [hidden] { display: none; }
+@media (max-width: 380px) {
+    .wf-trade-cols { grid-template-columns: 1fr; overflow-y: auto; }
+    .wf-trade-list { overflow: visible; }
+}

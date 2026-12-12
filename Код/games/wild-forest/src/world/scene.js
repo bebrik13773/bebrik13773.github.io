@@ -295,6 +295,11 @@ export function createWorldScene({ wg, start = null, onEvent = () => {} }) {
                 onEvent({ type: 'workTap', obj });
                 return { type: 'workTap', id: obj.id };
             }
+            // Чужой игрок (ДЛ-22): не идём к нему, а сразу показываем меню «Написать» / «Обмен».
+            if (obj.kind === 'player') {
+                onEvent({ type: 'playerTap', obj });
+                return { type: 'playerTap', id: obj.id, pid: obj.pid };
+            }
             const r = ctl.interact(obj);
             if (!r.ok) { onEvent({ type: 'unreachable', obj }); return { type: 'unreachable', id: obj.id }; }
             showMarker(obj.x, obj.z, MARK_OBJECT, obj.r + 0.45);

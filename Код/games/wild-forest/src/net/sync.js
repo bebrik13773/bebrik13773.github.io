@@ -1,7 +1,7 @@
 // Цикл sync (ДЛ-10): раз в next_sync_ms отправляет позицию и накопленные действия, применяет ответ сервера.
 // РТ-04: при живом realtime-канале sync становится медленным (не чаще 20 с) и возит rt_exp и квитанции.
 // Зависимости (вызов API, таймер, часы) передаются снаружи, поэтому логика проверяется без браузера.
-export function createSync({ call, queue, getPos, getEmote = () => '', getRt = () => null, getChanges = () => null, onState, onCorrect, onResults, onSaplings, onNear, onChanges, onStatus, onRt, onRcp, onFanout, setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now(), isHidden = () => false, baseMs = 8000, maxBackoffMs = 30000, rtClampMs = 20000, receiptsMax = 5, receiptsLimit = 20 }) {
+export function createSync({ call, queue, getPos, getEmote = () => '', getRt = () => null, getChanges = () => null, getChat = () => null, onState, onCorrect, onResults, onSaplings, onNear, onChanges, onChat, onStatus, onRt, onRcp, onFanout, setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now(), isHidden = () => false, baseMs = 8000, maxBackoffMs = 30000, rtClampMs = 20000, receiptsMax = 5, receiptsLimit = 20 }) {
     let seq = 0;
     let timer = 0;
     let running = false;
@@ -42,6 +42,9 @@ export function createSync({ call, queue, getPos, getEmote = () => '', getRt = (
         if (receiptsOut.length) body.receipts = receiptsOut;
         const changes = getChanges && getChanges();
         if (changes) body.changes = changes;
+        // Общий чат (ДЛ-22): курсор последнего известного сообщения; сервер вернёт только новые.
+        const chat = getChat && getChat();
+        if (chat !== null && chat !== undefined && Number.isFinite(Number(chat))) body.chat = Math.max(0, Math.trunc(Number(chat)));
         const res = await call('sync', { method: 'POST', body });
         busy = false;
         if (!running) return;
@@ -63,6 +66,7 @@ export function createSync({ call, queue, getPos, getEmote = () => '', getRt = (
             if (d.changes && onChanges) onChanges(d.changes);
             if (Array.isArray(d.saplings) && onSaplings) onSaplings(d.saplings);
             if (d.near && onNear) onNear(d.near, now());
+            if (d.chat && onChat) onChat(d.chat);
             if (d.correct_pos && onCorrect) onCorrect(d.correct_pos);
             if (d.results && d.results.length && onResults) onResults(d.results);
             if (d.rt && onRt) onRt(d.rt);
