@@ -10,7 +10,7 @@
 
 require_once __DIR__ . '/db.php';
 
-const FOREST_SCHEMA_VERSION = 7;
+const FOREST_SCHEMA_VERSION = 8;
 
 /** Конфиг баланса (Код/api/forest/config.php), читается один раз за запрос. */
 function forest_config($path = null)
@@ -138,6 +138,7 @@ function forest_ensure_schema($conn)
             5 => 'forest_migration_5',
             6 => 'forest_migration_6',
             7 => 'forest_migration_7',
+            8 => 'forest_migration_8',
         ];
 
         foreach ($migrations as $version => $fn) {
@@ -544,5 +545,33 @@ function forest_migration_7($conn)
         if (!$conn->query('ALTER TABLE `forest_chat` ADD INDEX `idx_forest_chat_player` (`player_id`, `ts`)')) {
             throw new RuntimeException('Не удалось добавить индекс чата: ' . $conn->error);
         }
+    }
+}
+
+/**
+ * Миграция 8 (РТ-06): двухфазный обмен. Резерв живёт player_trade.reserve_ttl_s от reserved_at,
+ * квитанция realtime фиксируется в commit_rid (уникален: повтор и чужая квитанция не пройдут),
+ * witness=1 означает, что обмен проведён по квитанции РТ, а не мгновенной проводкой.
+ */
+function forest_migration_8($conn)
+{
+    $add = [
+        'reserved_at' => "ALTER TABLE `forest_player_trades` ADD COLUMN `reserved_at` INT UNSIGNED NOT NULL DEFAULT 0",
+        'commit_rid' => "ALTER TABLE `forest_player_trades` ADD COLUMN `commit_rid` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL",
+        'commit_pid' => "ALTER TABLE `forest_player_trades` ADD COLUMN `commit_pid` INT NOT NULL DEFAULT 0",
+        'witness' => "ALTER TABLE `forest_player_trades` ADD COLUMN `witness` TINYINT UNSIGNED NOT NULL DEFAULT 0",
+    ];
+    foreach ($add as $column => $sql) {
+        if (!bober_column_exists($conn, 'forest_player_trades', $column) && !$conn->query($sql)) {
+            throw new RuntimeException('Не удалось добавить колонку обмена ' . $column . ': ' . $conn->error);
+        }
+    }
+    if (!bober_index_exists($conn, 'forest_player_trades', 'uniq_forest_trade_commit_rid')
+        && !$conn->query('ALTER TABLE `forest_player_trades` ADD UNIQUE KEY `uniq_forest_trade_commit_rid` (`commit_rid`)')) {
+        throw new RuntimeException('Не удалось добавить ключ квитанции обмена: ' . $conn->error);
+    }
+    if (!bober_index_exists($conn, 'forest_player_trades', 'idx_forest_trade_reserved')
+        && !$conn->query('ALTER TABLE `forest_player_trades` ADD INDEX `idx_forest_trade_reserved` (`state`, `reserved_at`)')) {
+        throw new RuntimeException('Не удалось добавить индекс резервов обмена: ' . $conn->error);
     }
 }

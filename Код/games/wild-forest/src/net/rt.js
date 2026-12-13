@@ -75,6 +75,7 @@ export function createRtClient({
     onReceipt = () => {},
     onWorldChange = () => {},
     onChat = () => {},
+    onTrade = () => {},
     onError = () => {},
     backoff = RT_BACKOFF_MS,
     jitter = 0.3,
@@ -362,6 +363,13 @@ export function createRtClient({
             case 'chat': {
                 // Быстрая доставка чата (РТ-05): сервер уже проверил подпись и поля сообщений.
                 if (Array.isArray(m.list) && m.list.length) onChat(m.list);
+                return;
+            }
+            case 'trade': {
+                // Обмен (РТ-06): сервер уже проверил подпись. rcp — квитанция для commit в PHP,
+                // evt — живое событие второго участника (повод обновить окно раньше опроса).
+                if (typeof m.rcp === 'string' && m.rcp) onTrade({ rcp: m.rcp });
+                else if (typeof m.evt === 'string' && m.evt) onTrade({ evt: m.evt });
                 return;
             }
             case 'pong': {

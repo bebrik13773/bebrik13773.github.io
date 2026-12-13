@@ -71,6 +71,7 @@ export function tradeStatus(trade) {
     if (!trade) return { kind: 'wait', text: '' };
     const state = String(trade.state || '');
     if (state === 'done') return { kind: 'done', text: S.trade.done };
+    if (state === 'reserved') return { kind: 'ready', text: S.trade.reserved };
     if (state === 'cancelled') return { kind: 'closed', text: S.trade.cancelled };
     if (state === 'expired') return { kind: 'closed', text: S.trade.expired };
     const meReady = Boolean(trade.me && trade.me.ready);

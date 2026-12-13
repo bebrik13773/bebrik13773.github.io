@@ -11,6 +11,7 @@ import { Hub } from './lib/hub.js';
 import { decodePos } from './lib/snapshot.js';
 import { makeConnLimits, classOf, IpCounter, clientIp } from './lib/limits.js';
 import { createRelayGate } from './lib/relay.js';
+import { createTradeWitness } from './lib/trade.js';
 
 export const BUILD = process.env.BUILD_SHA || process.env.SOURCE_COMMIT || 'dev';
 const DEFAULT_ORIGINS = ['https://bober-api.gt.tc', 'http://bober-api.gt.tc', 'http://localhost', 'http://127.0.0.1'];
@@ -66,6 +67,11 @@ export function createRealtime(opts = {}) {
   });
   const byPid = new Map(); // pid → ws (последнее соединение побеждает)
   const relay = opts.relayGate ?? createRelayGate({ alg: auth.alg, keys: auth.verifyKeys, nowS });
+  const trade = opts.tradeWitness ?? createTradeWitness({
+    signer: auth.signer,
+    isOnline: (pid) => byPid.has(pid),
+    nowS,
+  });
   const startedAt = Date.now();
   let accepted = 0;
   let rejected = 0;
@@ -118,6 +124,9 @@ export function createRealtime(opts = {}) {
         ['wf_changes_dup_total', st.chgDup], ['wf_changes_bad_total', st.chgBad],
         ['wf_chat_in_total', st.chatIn], ['wf_chat_out_total', st.chatRecords],
         ['wf_chat_dup_total', st.chatDup],
+        ['wf_trade_reserve_in_total', st.tradeIn], ['wf_trade_reserve_dup_total', st.tradeDup],
+        ['wf_trade_receipts_total', st.tradeRcp], ['wf_trade_events_in_total', st.tradeEvents],
+        ['wf_trade_out_total', st.tradeOut], ['wf_trade_bad_total', st.tradeBad],
       ].map(([k, v]) => `${k} ${v}`).join('\n');
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(lines + '\n');
@@ -275,6 +284,28 @@ export function createRealtime(opts = {}) {
           hub.m.chatIn += r.list.length + r.dups;
           hub.m.chatDup += r.dups;
           hub.broadcastChat(r.list);
+        } else if (r.kind === 'res') {
+          // РТ-06: резерв одной стороны. Когда пришли оба, выдаём по квитанции каждому игроку.
+          hub.m.tradeIn++;
+          const w = trade.reserve(ws.pid, r.res, nowS());
+          if (!w.ok) {
+            hub.m.tradeBad++;
+            send(ws, { t: 'err', code: w.error || ERR.bad_token, why: 'trade' });
+            return;
+          }
+          if (w.dup) hub.m.tradeDup++;
+          if (w.status === 'ready') {
+            for (const rcp of w.receipts) {
+              if (hub.sendTrade(rcp.pid, { rcp: rcp.tok })) hub.m.tradeRcp++;
+            }
+          } else if (w.status === 'no_signer' || w.status === 'too_big') {
+            hub.m.tradeBad++;
+            send(ws, { t: 'err', code: ERR.bad_token, why: 'trade' });
+          }
+        } else if (r.kind === 'trade') {
+          // РТ-06: живое событие обмена уходит только второму участнику; автор уже получил ответ PHP.
+          hub.m.tradeEvents++;
+          hub.sendTrade(r.trd.to, { evt: m.tok });
         } else {
           hub.m.chgIn += r.list.length + r.dups;
           hub.m.chgDup += r.dups;

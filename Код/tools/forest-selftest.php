@@ -1699,6 +1699,151 @@ wf_st_test($results, 'Обмен (ДЛ-22): версия, место, монет
     return ['0 расхождений', $bad ? implode(', ', $bad) : '0 расхождений'];
 });
 
+wf_st_test($results, 'Обмен (РТ-06): резерв, квитанция, повтор и истечение', function () use ($conn) {
+    $a = 2147000036;
+    $b = 2147000037;
+    $now = time();
+    $ids = $a . ',' . $b;
+    $clean = function () use ($conn, $ids) {
+        $conn->query('DELETE FROM `forest_player_trades` WHERE `initiator_id` IN (' . $ids . ') OR `partner_id` IN (' . $ids . ')');
+        $conn->query('DELETE FROM `forest_trade_log` WHERE `player_id` IN (' . $ids . ') OR `partner_id` IN (' . $ids . ')');
+        $conn->query('DELETE FROM `forest_inventory` WHERE `player_id` IN (' . $ids . ')');
+        $conn->query('DELETE FROM `forest_players` WHERE `player_id` IN (' . $ids . ')');
+    };
+    $clean();
+    $bad = [];
+    $phpKey = str_repeat('p', 32);
+    $rtKey = str_repeat('r', 32);
+    $settings = ['enabled' => true, 'alg' => 'hmac', 'sign_kid' => 'p1', 'sign_key' => $phpKey, 'verify' => ['r1' => $rtKey], 'url' => 'wss://rt.test/'];
+    $makePlayers = function (int $xa, int $xb, int $coins) use ($conn, $a, $b, $now) {
+        $nameA = 'Резерв А';
+        $nameB = 'Резерв Б';
+        $xp = 0;
+        $stmt = $conn->prepare('INSERT INTO `forest_players` (`player_id`, `village_name`, `spawn_x`, `spawn_z`, `pos_x`, `pos_z`, `xp`, `created_at`, `last_seen`, `coins`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        if (!$stmt) { throw new RuntimeException('нет подготовки игроков'); }
+        $xa = (float) $xa; $xb = (float) $xb;
+        $stmt->bind_param('isddddiiii', $a, $nameA, $xa, $xa, $xa, $xa, $xp, $now, $now, $coins);
+        $stmt->execute();
+        $stmt->bind_param('isddddiiii', $b, $nameB, $xb, $xb, $xb, $xb, $xp, $now, $now, $coins);
+        $stmt->execute();
+        $stmt->close();
+        wf_pack_add($conn, $a, 'log', 5);
+        wf_pack_add($conn, $b, 'ore', 3);
+    };
+    try {
+        $makePlayers(600, 605, 1000);
+        $rowA = wf_player_row($conn, $a);
+        if (!$rowA) { throw new RuntimeException('игрок не создался'); }
+        $open = wf_trade_open($conn, $rowA, $b, $now);
+        if (empty($open['ok'])) { throw new RuntimeException('обмен не открылся'); }
+        $id = (int) $open['trade']['id'];
+        $v = (int) $open['trade']['version'];
+        $s1 = wf_trade_set($conn, $a, $id, $v, ['items' => ['log' => 2], 'coins' => 100], $now);
+        if (empty($s1['ok'])) { throw new RuntimeException('предложение А: ' . ($s1['error'] ?? '?')); }
+        $s2 = wf_trade_set($conn, $b, $id, (int) $s1['trade']['version'], ['items' => ['ore' => 1], 'coins' => 0], $now);
+        if (empty($s2['ok'])) { throw new RuntimeException('предложение Б: ' . ($s2['error'] ?? '?')); }
+        $v2 = (int) $s2['trade']['version'];
+
+        $r1 = wf_trade_ready($conn, $a, $id, $v2, $now, $settings);
+        if (empty($r1['ok']) || !empty($r1['reserved'])) { $bad[] = 'резерв раньше обоих'; }
+        $r2 = wf_trade_ready($conn, $b, $id, $v2, $now, $settings);
+        if (empty($r2['ok']) || empty($r2['reserved']) || !empty($r2['committed'])) { $bad[] = 'резерв не взялся'; }
+        $trade = wf_trade_row($conn, $id);
+        if (!$trade || (string) $trade['state'] !== 'reserved') { $bad[] = 'состояние резерва'; }
+        $rv = (int) $trade['version'];
+        $packA = wf_player_pack($conn, $a)['items'];
+        $packB = wf_player_pack($conn, $b)['items'];
+        if ((int) ($packA['log'] ?? 0) !== 3 || (int) ($packB['ore'] ?? 0) !== 2) { $bad[] = 'вещи не взяты в резерв'; }
+        $midA = wf_player_row($conn, $a);
+        if ((int) $midA['coins'] !== 900) { $bad[] = 'монеты не взяты в резерв'; }
+
+        $tokens = wf_trade_reserve_tokens($trade, $now, $settings);
+        if (count($tokens) !== 2 || empty($tokens['a']) || empty($tokens['b'])) {
+            $bad[] = 'нет резервных токенов';
+        } else {
+            $pv = wf_rt_verify_token($tokens['a'], 'hmac', ['p1' => $phpKey], $now, 'evt');
+            if (empty($pv['ok']) || ($pv['payload']['k'] ?? '') !== 'res' || ($pv['payload']['res']['side'] ?? '') !== 'a') {
+                $bad[] = 'резервный токен А';
+            }
+        }
+        if (wf_trade_reserve_tokens($trade, $now, ['enabled' => false]) !== []) { $bad[] = 'РТ выключен'; }
+
+        $offerA = ['items' => ['log' => 2], 'coins' => 100];
+        $offerB = ['items' => ['ore' => 1], 'coins' => 0];
+        $mk = function (int $pid, string $side, string $rid, int $ver) use ($id, $a, $b, $offerA, $offerB, $rtKey, $now) {
+            return wf_rt_make_token('hmac', 'r1', $rtKey, 'rcp', $pid, [
+                'rid' => $rid, 'k' => 'trade',
+                'd' => ['tid' => $id, 'ver' => $ver, 'a' => $a, 'b' => $b, 'side' => $side, 'oa' => $offerA, 'ob' => $offerB],
+            ], $now, 300);
+        };
+        $rcpA = $mk($a, 'a', 'ridtest01', $rv);
+        $rcpB = $mk($b, 'b', 'ridtest02', $rv);
+        $wrong = $mk($b, 'b', 'ridtest03', $rv + 1);
+        if ($rcpA === null || $rcpB === null || $wrong === null) { throw new RuntimeException('квитанция не подписалась'); }
+
+        $c0 = wf_trade_commit($conn, $b, $id, $wrong, $now, $settings);
+        if ((string) ($c0['error'] ?? '') !== 'no_receipt') { $bad[] = 'чужая версия: ' . ($c0['error'] ?? 'нет'); }
+
+        $c1 = wf_trade_commit($conn, $a, $id, $rcpA, $now, $settings);
+        if (empty($c1['ok']) || empty($c1['committed'])) { $bad[] = 'commit: ' . ($c1['error'] ?? 'нет'); }
+        $trade = wf_trade_row($conn, $id);
+        if ((string) $trade['state'] !== 'done' || (int) $trade['witness'] !== 1 || (string) $trade['commit_rid'] !== 'ridtest01') {
+            $bad[] = 'итог commit';
+        }
+        $packA = wf_player_pack($conn, $a)['items'];
+        $packB = wf_player_pack($conn, $b)['items'];
+        if ((int) ($packA['log'] ?? 0) !== 3 || (int) ($packA['ore'] ?? 0) !== 1) { $bad[] = 'рюкзак А после commit'; }
+        if ((int) ($packB['ore'] ?? 0) !== 2 || (int) ($packB['log'] ?? 0) !== 2) { $bad[] = 'рюкзак Б после commit'; }
+        $afterA = wf_player_row($conn, $a);
+        $afterB = wf_player_row($conn, $b);
+        if ((int) $afterA['coins'] !== 900 || (int) $afterB['coins'] !== 1100) { $bad[] = 'монеты после commit'; }
+        $logs = (int) $conn->query('SELECT COUNT(*) FROM `forest_trade_log` WHERE `trade_id` = ' . $id)->fetch_row()[0];
+        if ($logs !== 2) { $bad[] = 'журнал: ' . $logs; }
+
+        $c2 = wf_trade_commit($conn, $b, $id, $rcpB, $now, $settings);
+        if (empty($c2['ok']) || empty($c2['dup'])) { $bad[] = 'повтор не идемпотентен'; }
+        $logs2 = (int) $conn->query('SELECT COUNT(*) FROM `forest_trade_log` WHERE `trade_id` = ' . $id)->fetch_row()[0];
+        if ($logs2 !== 2) { $bad[] = 'повтор записал журнал'; }
+        $tampered = $mk($a, 'a', 'ridtest04', $rv);
+        $tampered = substr((string) $tampered, 0, -2) . 'zz';
+        if ((string) (wf_trade_commit($conn, $a, $id, $tampered, $now, $settings)['error'] ?? '') !== 'no_receipt') {
+            $bad[] = 'битая подпись принята';
+        }
+
+        // Просроченный резерв: вещи и монеты возвращаются, состояние expired, commit отклоняется.
+        $clean();
+        $makePlayers(700, 705, 1000);
+        $rowA = wf_player_row($conn, $a);
+        $open = wf_trade_open($conn, $rowA, $b, $now);
+        $id2 = (int) $open['trade']['id'];
+        $s1 = wf_trade_set($conn, $a, $id2, (int) $open['trade']['version'], ['items' => ['log' => 2], 'coins' => 100], $now);
+        $s2 = wf_trade_set($conn, $b, $id2, (int) $s1['trade']['version'], ['items' => ['ore' => 1], 'coins' => 0], $now);
+        $r1 = wf_trade_ready($conn, $a, $id2, (int) $s2['trade']['version'], $now, $settings);
+        $r2 = wf_trade_ready($conn, $b, $id2, (int) $s2['trade']['version'], $now, $settings);
+        if (empty($r2['reserved'])) { $bad[] = 'второй резерв'; }
+        $trade2 = wf_trade_row($conn, $id2);
+        $mk2 = function () use ($id2, $a, $b, $offerA, $offerB, $rtKey, $now, $trade2) {
+            return wf_rt_make_token('hmac', 'r1', $rtKey, 'rcp', $a, [
+                'rid' => 'ridtest05', 'k' => 'trade',
+                'd' => ['tid' => $id2, 'ver' => (int) $trade2['version'], 'a' => $a, 'b' => $b, 'side' => 'a', 'oa' => $offerA, 'ob' => $offerB],
+            ], $now, 300);
+        };
+        $later = $now + (int) forest_config('player_trade.reserve_ttl_s') + 1;
+        $c3 = wf_trade_commit($conn, $a, $id2, (string) $mk2(), $later, $settings);
+        if ((string) ($c3['error'] ?? '') !== 'expired') { $bad[] = 'просроченный commit: ' . ($c3['error'] ?? 'нет'); }
+        $trade2 = wf_trade_row($conn, $id2);
+        if ((string) $trade2['state'] !== 'expired') { $bad[] = 'состояние после срока'; }
+        $packA = wf_player_pack($conn, $a)['items'];
+        $packB = wf_player_pack($conn, $b)['items'];
+        if ((int) ($packA['log'] ?? 0) !== 5 || (int) ($packB['ore'] ?? 0) !== 3) { $bad[] = 'вещи не вернулись'; }
+        $backA = wf_player_row($conn, $a);
+        if ((int) $backA['coins'] !== 1000) { $bad[] = 'монеты не вернулись'; }
+    } finally {
+        $clean();
+    }
+    return ['0 расхождений', $bad ? implode(', ', $bad) : '0 расхождений'];
+});
+
 wf_st_test($results, 'Мир: время сверки векторов, секунд' . ($wfQuick ? ' (режим quick)' : ' (полный прогон)'), function () use ($wfStarted) {
     $sec = round(microtime(true) - $wfStarted, 1);
     return [(string) $sec, (string) $sec]; // информационная строка: всегда зелёная

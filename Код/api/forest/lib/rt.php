@@ -335,7 +335,15 @@ function wf_rt_receipt_check(array $p, int $sessionPid): ?string
         return null;
     }
     if ($kind === 'trade') {
-        return isset($d['tid']) && is_string($d['tid']) && $d['tid'] !== '' ? null : 'bad_token';
+        // РТ-06: id обмена — целое, плюс версия, стороны и подписанные предложения.
+        $tid = $d['tid'] ?? null;
+        $tidOk = (is_int($tid) && $tid > 0) || (is_string($tid) && ctype_digit($tid) && strlen($tid) <= 12);
+        if (!$tidOk || !isset($d['ver'], $d['a'], $d['b']) || !is_int($d['ver']) || !is_int($d['a']) || !is_int($d['b'])
+            || !in_array($d['side'] ?? null, ['a', 'b'], true) || !is_array($d['oa'] ?? null) || !is_array($d['ob'] ?? null)) {
+            return 'bad_token';
+        }
+
+        return null;
     }
 
     return 'bad_token';

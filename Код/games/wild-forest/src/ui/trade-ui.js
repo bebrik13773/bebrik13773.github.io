@@ -51,7 +51,7 @@ export function createTradeUi({ onOffer = () => {}, onReady = () => {}, onCancel
         const st = tradeStatus(trade);
         statusEl.textContent = st.text || '';
         statusEl.dataset.kind = st.kind;
-        if (trade && trade.state === 'open' && Number(trade.expires_in) > 0) {
+        if (trade && (trade.state === 'open' || trade.state === 'reserved') && Number(trade.expires_in) > 0) {
             timeEl.textContent = S.trade.timeLeft(trade.expires_in);
             timeEl.hidden = false;
         } else {
@@ -63,7 +63,7 @@ export function createTradeUi({ onOffer = () => {}, onReady = () => {}, onCancel
         readyBtn.disabled = !canEdit || meReady;
         readyBtn.textContent = meReady ? S.trade.readyMine : S.trade.ready;
         readyBtn.classList.toggle('is-on', meReady);
-        cancelBtn.hidden = !canEdit;
+        cancelBtn.hidden = !(trade && (trade.state === 'open' || trade.state === 'reserved'));
     }
 
     function paintMine() {
@@ -172,7 +172,7 @@ export function createTradeUi({ onOffer = () => {}, onReady = () => {}, onCancel
 
     panel.addEventListener('click', (event) => {
         if (event.target === panel || event.target.closest('[data-role="x"]')) {
-            if (trade && trade.state === 'open') onCancel();
+            if (trade && (trade.state === 'open' || trade.state === 'reserved')) onCancel();
             else { close(); onClose(trade ? trade.state : ''); }
             return;
         }

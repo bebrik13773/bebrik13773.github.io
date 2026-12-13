@@ -19,13 +19,13 @@ export const ERR = Object.freeze({
 });
 
 /** Виды событий в токене evt и виды квитанций в токене rcp. */
-export const EVT_KINDS = Object.freeze(['chg', 'chat', 'ann', 'res', 'kick']);
+export const EVT_KINDS = Object.freeze(['chg', 'chat', 'ann', 'res', 'trade', 'kick']);
 export const RCP_KINDS = Object.freeze(['cp', 'trade']);
 
 /** Управляющие JSON-сообщения по WebSocket. */
 export const CTL = Object.freeze({
   toServer: Object.freeze(['auth', 'ping', 'evt', 'relay']),
-  toClient: Object.freeze(['hello', 'auth_ok', 'pong', 'err', 'rcp', 'chg', 'chat']),
+  toClient: Object.freeze(['hello', 'auth_ok', 'pong', 'err', 'rcp', 'chg', 'chat', 'trade']),
 });
 
 /** Лимиты; зеркало api/forest/config.php, группа rt (сверяется векторами). */
@@ -72,6 +72,13 @@ export function b64uDec(s) {
 
 /** Разбор токена БЕЗ проверки подписи (клиенту нужен только срок: rt_exp). Возвращает поля или null. */
 export function tokenInfo(token) {
+  const p = tokenPayload(token);
+  if (!p || typeof p.typ !== 'string') return null;
+  return { typ: p.typ, pid: p.pid, iat: p.iat, exp: p.exp, kid: p.kid };
+}
+
+/** Полный разбор токена БЕЗ проверки подписи: клиенту нужен id обмена из квитанции. */
+export function tokenPayload(token) {
   if (typeof token !== 'string' || token.length > LIMITS.tokenMaxLen) return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
@@ -79,8 +86,7 @@ export function tokenInfo(token) {
   if (!raw) return null;
   try {
     const p = JSON.parse(dec.decode(raw));
-    if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
-    return { typ: p.typ, pid: p.pid, iat: p.iat, exp: p.exp, kid: p.kid };
+    return p && typeof p === 'object' && !Array.isArray(p) ? p : null;
   } catch {
     return null;
   }
@@ -131,3 +137,15 @@ export const RELAY = Object.freeze({
 });
 /** Виды изменений, которые возит relay (совпадает с wf_world_kinds в PHP). */
 export const CHG_KINDS = Object.freeze(['tree_felled', 'stump_uprooted', 'clearing', 'building', 'building_ready', 'building_removed']);
+
+// ── Обмен между игроками (РТ-06) ──
+/** Пределы предложения; зеркало api/forest/config.php, группа player_trade. */
+export const TRADE = Object.freeze({
+  maxItems: 8,          // разных предметов в одной стороне
+  maxItemQty: 500,      // штук одного предмета
+  maxCoins: 100000,     // монет в одной стороне
+  maxKeyLen: 24,        // длина ключа предмета
+  receiptTtlS: 300,     // срок квитанции обмена и памяти резервов
+  maxReserves: 512,     // сколько резервов сервер помнит одновременно
+  states: Object.freeze(['open', 'reserved', 'done', 'cancelled', 'expired']),
+});

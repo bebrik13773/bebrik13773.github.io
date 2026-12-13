@@ -1,4 +1,4 @@
-import { STATES, CHAT_POLL_MS, CHAT_POLL_RT_MS } from './config.js';
+import { STATES, CHAT_POLL_MS, CHAT_POLL_RT_MS, TRADE_POLL_MS, TRADE_POLL_RT_MS } from './config.js';
 import { renderBuildId, startAutoUpdate } from './update.js';
 import { createQualityController, lowerQuality, shouldSuggestLower, getPreset } from './core/quality.js';
 import { createRendererHost, detectWebGL } from './core/renderer.js';
@@ -8,6 +8,7 @@ import { createWorldScene } from './world/scene.js';
 import { loadWorldGen } from './world/gen.js';
 import { installInput } from './core/input.js';
 import { checkTrack } from './shared/formulas.js';
+import { tokenPayload } from './shared/rt-proto.js';
 import { openSession, createActionQueue, createSync, createChangeFeed, createRtClient, apiCall, applyLightState, startFromState, RT_RENDER_DELAY_MS, RT_LOST_MS, RT_EXTRAPOLATE_MS, RT_EMOTE_MS } from './net/index.js';
 import { createLoadingScreen } from './ui/loading.js';
 import { createNotice } from './ui/notice.js';
@@ -387,6 +388,9 @@ async function boot() {
     let tradeBusy = false;
     let tradeSetTimer = 0;
     let tradePollTimer = 0;
+    let tradeWakeTimer = 0;
+    let tradeCommitBusy = false;
+    let tradeCommitTok = '';
     let tradeDoneNotified = false;
     const tradeUi = createTradeUi({
         meta: itemMeta,
@@ -410,6 +414,8 @@ async function boot() {
             no_space: S.trade.no_space,
             no_items: S.trade.no_items,
             trade_limit: S.trade.trade_limit,
+            no_receipt: S.trade.no_receipt,
+            expired: S.trade.expired,
             conflict: S.trade.conflict,
             network: S.trade.error,
             timeout: S.trade.error,
@@ -417,10 +423,75 @@ async function boot() {
         return map[res && res.error] || (res && res.message) || S.trade.error;
     }
 
+    /** Переслать в realtime подписанный резерв или живое событие обмена (РТ-06). */
+    function relayTrade(data) {
+        if (!rt || !data) return;
+        if (typeof data.reserve === 'string' && data.reserve) rt.sendRelay(data.reserve);
+        if (typeof data.fanout === 'string' && data.fanout) rt.sendRelay(data.fanout);
+    }
+
+    /** Событие партнёра: обновить окно раньше обычного опроса (не чаще раза в 300 мс). */
+    function tradeWake() {
+        if (!tradeUi.isOpen || tradeWakeTimer) return;
+        tradeWakeTimer = window.setTimeout(() => {
+            tradeWakeTimer = 0;
+            if (tradeUi.isOpen) tradeGet();
+        }, 300);
+    }
+
+    /** Приглашение в обмен (РТ-06): партнёр начал сессию — открываем окно без ожидания опроса. */
+    async function tradeEvent(tok) {
+        const p = tokenPayload(tok);
+        const trd = p && p.k === 'trade' && p.trd && typeof p.trd === 'object' ? p.trd : null;
+        const me = Number(session.full && session.full.player_id) || 0;
+        if (!trd || !Number.isInteger(trd.id) || trd.to !== me || trd.st !== 'open' || tradeUi.isOpen) {
+            tradeWake();
+            return;
+        }
+        const res = await apiCall('trade', { method: 'POST', body: { op: 'get', id: trd.id } });
+        if (res.ok && res.data.trade && res.data.trade.state === 'open') openTrade(res.data.trade);
+    }
+
+    /**
+     * Провести обмен по квитанции realtime (РТ-06). Квитанцию выдал РТ, увидев оба резерва;
+     * PHP проверит подпись и поля. Повтор безопасен: сервер вернёт done.
+     */
+    async function commitTrade(tok) {
+        if (tradeCommitBusy || !tok || tok === tradeCommitTok) return;
+        const p = tokenPayload(tok);
+        const d = p && p.k === 'trade' && p.d && typeof p.d === 'object' ? p.d : null;
+        const id = d && Number.isInteger(d.tid) ? d.tid : (tradeView ? tradeView.id : 0);
+        if (!id) { logClient('rt', 'trade receipt without id'); return; }
+        tradeCommitBusy = true;
+        tradeCommitTok = tok;
+        const res = await apiCall('trade', { method: 'POST', body: { op: 'commit', id, receipt: tok } });
+        tradeCommitBusy = false;
+        if (res.ok) {
+            if (tradeView && tradeView.id === id) {
+                tradeView = res.data.trade;
+                tradePending = null;
+                tradeUi.apply(tradeView, { authoritative: true, packItems: currentPack(), coins: currentCoins() });
+            }
+            if (res.data.committed) onTradeDone();
+            return;
+        }
+        tradeCommitTok = '';
+        if (res.error === 'expired' && tradeView && tradeView.id === id) {
+            const view = res.extra && res.extra.trade ? res.extra.trade : tradeView;
+            tradeView = view;
+            stopTradePolling();
+            tradeUi.apply(view, { authoritative: true, packItems: currentPack(), coins: currentCoins() });
+            notify({ text: S.trade.expired });
+            return;
+        }
+        if (res.error !== 'no_receipt') tradeWake();
+    }
+
     async function startTrade(pid) {
         if (!online) { notify({ text: S.trade.offline }); return; }
         const res = await apiCall('trade', { method: 'POST', body: { op: 'start', player: Number(pid) || 0 } });
         if (!res.ok) { notify({ text: tradeErrorText(res) }); return; }
+        relayTrade(res.data);
         openTrade(res.data.trade);
     }
 
@@ -460,6 +531,7 @@ async function boot() {
             tradePending = null;
             tradeUi.setStatus(tradeErrorText(res), 'error');
         }
+        relayTrade(res.data);
         if (tradePending) flushTradeSet();
     }
 
@@ -471,6 +543,7 @@ async function boot() {
         const res = await apiCall('trade', { method: 'POST', body: { op: 'ready', id: tradeView.id, version: tradeView.version } });
         if (res.ok) {
             tradeView = res.data.trade;
+            relayTrade(res.data);
             tradeUi.apply(tradeView, { authoritative: true, packItems: currentPack(), coins: currentCoins() });
             if (res.data.committed) onTradeDone();
         } else if (res.extra && res.extra.trade) {
@@ -494,8 +567,9 @@ async function boot() {
 
     async function cancelTrade() {
         stopTradePolling();
-        if (tradeView && tradeView.state === 'open') {
-            await apiCall('trade', { method: 'POST', body: { op: 'cancel', id: tradeView.id } });
+        if (tradeView && (tradeView.state === 'open' || tradeView.state === 'reserved')) {
+            const res = await apiCall('trade', { method: 'POST', body: { op: 'cancel', id: tradeView.id } });
+            relayTrade(res && res.ok ? res.data : null);
         }
         tradeUi.close();
         tradeView = null;
@@ -516,6 +590,13 @@ async function boot() {
         }
         const view = res.data.trade;
         tradeView = view;
+        relayTrade(res.data);
+        if (view.state === 'reserved') {
+            // Оба готовы, вещи в резерве: ждём квитанцию realtime, окно больше не редактируется.
+            tradePending = null;
+            tradeUi.apply(view, { authoritative: true, packItems: currentPack(), coins: currentCoins() });
+            return;
+        }
         if (view.state !== 'open') {
             stopTradePolling();
             tradePending = null;
@@ -527,13 +608,20 @@ async function boot() {
         if (!tradePending) tradeUi.apply(view, { packItems: currentPack(), coins: currentCoins() });
     }
 
+    /** Опрос окна: с живым realtime реже, события приходят сами; без него каждые 2 с. */
     function startTradePolling() {
         stopTradePolling();
-        tradePollTimer = window.setInterval(() => { if (tradeUi.isOpen) tradeGet(); }, 2000);
+        const delay = () => (rt && rt.status === 'online' ? TRADE_POLL_RT_MS : TRADE_POLL_MS);
+        const tick = () => {
+            if (!tradeUi.isOpen) { tradePollTimer = 0; return; }
+            if (!tradeBusy) tradeGet();
+            tradePollTimer = window.setTimeout(tick, delay());
+        };
+        tradePollTimer = window.setTimeout(tick, TRADE_POLL_MS);
     }
 
     function stopTradePolling() {
-        if (tradePollTimer) { clearInterval(tradePollTimer); tradePollTimer = 0; }
+        if (tradePollTimer) { clearTimeout(tradePollTimer); tradePollTimer = 0; }
     }
 
     // Цели для тапа по чужим бобрам: держим в сцене только тех, кто рядом (до 45 м).
@@ -882,6 +970,10 @@ async function boot() {
             onReceipt(tok) { if (sync) sync.addReceipt(tok); },
             onWorldChange(list) { if (changeCtx) applyWorldChanges(list, changeCtx); },
             onChat(list) { applyChatList(list); },
+            onTrade(msg) {
+                if (msg && msg.rcp) commitTrade(msg.rcp);
+                else if (msg && msg.evt) tradeEvent(msg.evt);
+            },
             onError(code, why) {
                 logClient('rt', `error: ${code}${why ? ' ' + why : ''}`);
                 // Токен протух или не подошёл: просим sync выдать свежий (он придёт полем rt).

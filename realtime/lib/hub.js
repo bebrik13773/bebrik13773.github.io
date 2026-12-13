@@ -29,6 +29,7 @@ export class Hub {
     this.receipt = opts.receipt || null; // (fields) → токен квитанции
     this.grid = new Grid(opts.cellM ?? PRESENCE.cellM);
     this.players = new Map(); // id → игрок
+    this.byPid = new Map(); // player_id → игрок (обмен и адресные сообщения)
     this.blocked = new Map(); // pid → до какого времени (мс)
     this.nextId = 1;
     this.tickNo = 0;
@@ -43,6 +44,7 @@ export class Hub {
       emoOut: 0, enters: 0, leaves: 0, skipped: 0, cpOut: 0, joined: 0,
       chgIn: 0, chgOut: 0, chgRecords: 0, chgDup: 0, chgBad: 0,
       chatIn: 0, chatOut: 0, chatRecords: 0, chatDup: 0,
+      tradeIn: 0, tradeDup: 0, tradeRcp: 0, tradeEvents: 0, tradeOut: 0, tradeBad: 0,
     };
   }
 
@@ -80,6 +82,7 @@ export class Hub {
       emoAt: -Infinity, strikes: [], lastCorrectAt: 0, lastCpAt: now, joinedAt: now,
     };
     this.players.set(id, p);
+    this.byPid.set(pid, p);
     this.m.joined++;
     return p;
   }
@@ -93,6 +96,7 @@ export class Hub {
     if (!p || this.players.get(p.id) !== p) return;
     this.grid.remove(p.id);
     this.players.delete(p.id);
+    if (this.byPid.get(p.pid) === p) this.byPid.delete(p.pid);
   }
 
   isBlocked(pid, now) {
@@ -204,6 +208,19 @@ export class Hub {
     }
     this.m.chatOut += recipients;
     return recipients;
+  }
+
+  /**
+   * Адресное сообщение обмена (РТ-06): квитанция или живое событие одному игроку.
+   * Возвращает true, если отдали в сокет. Медленным не шлём: клиент догонит обычным опросом.
+   */
+  sendTrade(pid, msg) {
+    const p = this.byPid.get(pid);
+    if (!p) return false;
+    if (p.conn.buffered() > BUFFER_SKIP) { this.m.skipped++; return false; }
+    p.conn.sendJson({ t: 'trade', ...msg });
+    this.m.tradeOut++;
+    return true;
   }
 
   /** Один тик: рассылка соседей и чекпоинты. */

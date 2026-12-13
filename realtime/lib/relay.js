@@ -3,6 +3,7 @@
 // Модуль только для Node (Buffer), в браузер не копируется.
 import { TYP, RELAY, CHG_KINDS, ERR } from './proto.js';
 import { verifyToken } from './tokens.js';
+import { cleanReserve, cleanTradeEvent } from './trade.js';
 
 const INT = (v) => Number.isInteger(v);
 const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -99,6 +100,20 @@ export function createRelayGate({ alg, keys, dedup = createChangeDedup(), chatDe
           else dups += 1;
         }
         return { ok: true, kind: 'chat', list, dups };
+      }
+
+      if (p.k === 'trade') {
+        // РТ-06: живое событие обмена. Автор — участник сессии, получатель — второй участник.
+        const trd = cleanTradeEvent(p.trd, pid);
+        if (!trd) return { ok: false, error: ERR.bad_token };
+        return { ok: true, kind: 'trade', trd };
+      }
+
+      if (p.k === 'res') {
+        // РТ-06: подписанный PHP резерв одной стороны. Проверяем поля и срок до памяти резервов.
+        const res = cleanReserve(p.res, pid, now);
+        if (!res) return { ok: false, error: ERR.bad_token };
+        return { ok: true, kind: 'res', res };
       }
 
       if (p.k !== 'chg') return { ok: false, error: ERR.bad_token };

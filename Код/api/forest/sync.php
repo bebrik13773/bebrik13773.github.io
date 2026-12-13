@@ -16,6 +16,7 @@ require_once __DIR__ . '/lib/garden.php';
 require_once __DIR__ . '/lib/rt.php';
 require_once __DIR__ . '/lib/presence.php';
 require_once __DIR__ . '/lib/chat.php';
+require_once __DIR__ . '/lib/trade.php';
 
 header('Cache-Control: no-store');
 header('X-Robots-Tag: noindex, nofollow');
@@ -43,6 +44,11 @@ try {
     $now = time();
     if ((int) $row['blocked_until'] > $now) {
         forest_error('forbidden', 'Действия временно заблокированы.', ['until' => (int) $row['blocked_until']]);
+    }
+    // РТ-06: брошенные резервы обмена возвращают вещи сами; уборка редкая, чтобы не тратить лимит запросов.
+    $sweepChance = max(2, (int) forest_config('player_trade.sync_sweep_chance'));
+    if (random_int(1, $sweepChance) === 1) {
+        wf_trade_sweep($conn, $now);
     }
 
     $seq = isset($in['seq']) && is_numeric($in['seq']) ? (int) $in['seq'] : 0;

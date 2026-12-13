@@ -22,7 +22,7 @@ function make(opts = {}) {
     const active = () => [...timers].filter((h) => !h.canceled).sort((a, b) => a.at - b.at);
     const run = (h) => { timers.delete(h); clock.t = h.at; h.fn(); return h.ms; };
     const mock = createMockRt({ now: () => clock.t + (opts.serverAhead || 0) });
-    const events = { status: [], auth: [], enter: [], leave: [], frame: [], emote: [], correct: [], receipt: [], change: [], chat: [], error: [] };
+    const events = { status: [], auth: [], enter: [], leave: [], frame: [], emote: [], correct: [], receipt: [], change: [], chat: [], trade: [], error: [] };
     const client = createRtClient({
         url: 'wss://mock/',
         token: 'tok-1',
@@ -43,6 +43,7 @@ function make(opts = {}) {
         onReceipt: (t) => events.receipt.push(t),
         onWorldChange: (l) => events.change.push(l),
         onChat: (l) => events.chat.push(l),
+        onTrade: (m) => events.trade.push(m),
         onError: (c, w) => events.error.push({ c, w }),
         ...(opts.client || {}),
     });
@@ -266,4 +267,17 @@ test('РТ-клиент: часы сервера по ping (медиана), б�
     h.client.setConfig({ url: 'wss://mock/', token: 'tok-1', exp: 999, proto: 1 });
     await flush();
     assert.equal(h.client.status, 'online');
+});
+
+test('РТ-клиент: квитанция и живое событие обмена приходят в onTrade (РТ-06)', async () => {
+    const h = make();
+    h.client.start();
+    await flush();
+    const sock = [...h.mock.sockets][0];
+    sock._sendJson({ t: 'trade', rcp: 'rcp-token' });
+    sock._sendJson({ t: 'trade', evt: 'evt-token' });
+    sock._sendJson({ t: 'trade' });
+    sock._sendJson({ t: 'trade', rcp: 5 });
+    await flush();
+    assert.deepEqual(h.events.trade, [{ rcp: 'rcp-token' }, { evt: 'evt-token' }]);
 });

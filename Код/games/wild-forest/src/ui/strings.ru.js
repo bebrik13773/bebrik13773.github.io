@@ -388,6 +388,7 @@ export const S = Object.freeze({
         waiting: (name) => `Ждём ${name}.`,
         bothReady: 'Оба готовы',
         done: 'Обмен состоялся.',
+        reserved: 'Оба готовы: проводим обмен…',
         cancelled: 'Обмен отменён.',
         expired: 'Обмен истёк: вы разошлись или долго молчали.',
         timeLeft: (s) => `${s} с`,
@@ -401,6 +402,7 @@ export const S = Object.freeze({
         no_items: 'Предметов или монет уже нет.',
         too_far: 'Вы уже не рядом.',
         trade_limit: 'На сегодня обменов достаточно.',
+        no_receipt: 'Ждём подтверждение обмена, подожди пару секунд.',
         packEmpty: 'Рюкзак пуст.',
     }),
     tutorial: Object.freeze({

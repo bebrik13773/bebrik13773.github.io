@@ -51,6 +51,7 @@ test('обмен: подписи состояния', () => {
     assert.equal(tradeStatus({ state: 'done' }).kind, 'done');
     assert.equal(tradeStatus({ state: 'cancelled' }).kind, 'closed');
     assert.equal(tradeStatus({ state: 'expired' }).kind, 'closed');
+    assert.equal(tradeStatus({ state: 'reserved' }).kind, 'ready');
     assert.equal(tradeStatus({ state: 'open', me: { ready: true }, them: { ready: true, name: 'Лес' } }).kind, 'ready');
     assert.equal(tradeStatus({ state: 'open', me: { ready: true }, them: { ready: false, name: 'Лес' } }).kind, 'wait');
     assert.equal(tradeStatus({ state: 'open', me: { ready: false }, them: { ready: true, name: 'Лес' } }).kind, 'theirs');
