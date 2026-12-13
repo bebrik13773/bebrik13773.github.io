@@ -70,4 +70,20 @@ test('РТ-07: лимиты relay совпадают с config.php, виды —
 
   assert.ok(CTL.toServer.includes('relay'));
   assert.ok(CTL.toClient.includes('chg'));
+  assert.ok(CTL.toClient.includes('chat'));
+});
+
+test('РТ-05: лимиты чата совпадают с config.php, PHP подписывает fanout для отправки', () => {
+  const cfg = read('../../../api/forest/config.php');
+  const limits = cfg.match(/'limits' => \[([\s\S]*?)\n    \],/);
+  assert.ok(limits, 'нет группы limits в config.php');
+  const num = (k) => Number(limits[1].match(new RegExp(`'${k}'\\s*=>\\s*(\\d+)`))?.[1]);
+  assert.equal(num('chat_max_len'), RELAY.maxChatText);
+
+  const lib = read('../../../api/forest/lib/chat.php');
+  assert.match(lib, /function wf_chat_fanout/);
+  assert.match(lib, /'k' => 'chat'/);
+  const endpoint = read('../../../api/forest/chat.php');
+  assert.match(endpoint, /wf_chat_fanout/);
+  assert.match(endpoint, /fanout/);
 });

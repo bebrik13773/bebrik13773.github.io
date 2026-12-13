@@ -106,6 +106,7 @@ export const API_BASE = '../../api/forest/';
 export const HEALTH_URL = '../../api/forest/health.php';
 export const HEALTH_TIMEOUT_MS = 4000;
 export const CHAT_POLL_MS = 5000; // как часто панель чата спрашивает новые сообщения, пока открыта (ДЛ-22)
+export const CHAT_POLL_RT_MS = 20000; // с живым realtime чат приходит сам: опрос реже, только запасной путь (РТ-05)
 
 // Сид мира (ДЛ-05). Должен совпадать с world.seed в api/forest/config.php (проверяет tests/worldgen.test.mjs).
 // Менять нельзя после старта беты: изменится весь лес.

@@ -116,6 +116,8 @@ export function createRealtime(opts = {}) {
         ['wf_tick_avg_ms', st.tick_avg_ms], ['wf_tick_max_ms', st.tick_max_ms], ['wf_rss_bytes', process.memoryUsage().rss],
         ['wf_rejected_total', rejected], ['wf_changes_in_total', st.chgIn], ['wf_changes_out_total', st.chgRecords],
         ['wf_changes_dup_total', st.chgDup], ['wf_changes_bad_total', st.chgBad],
+        ['wf_chat_in_total', st.chatIn], ['wf_chat_out_total', st.chatRecords],
+        ['wf_chat_dup_total', st.chatDup],
       ].map(([k, v]) => `${k} ${v}`).join('\n');
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(lines + '\n');
@@ -269,9 +271,15 @@ export function createRealtime(opts = {}) {
           send(ws, { t: 'err', code: r.error, why: 'relay' });
           return;
         }
-        hub.m.chgIn += r.list.length + r.dups;
-        hub.m.chgDup += r.dups;
-        hub.broadcastChanges(r.list, ws.pid);
+        if (r.kind === 'chat') {
+          hub.m.chatIn += r.list.length + r.dups;
+          hub.m.chatDup += r.dups;
+          hub.broadcastChat(r.list);
+        } else {
+          hub.m.chgIn += r.list.length + r.dups;
+          hub.m.chgDup += r.dups;
+          hub.broadcastChanges(r.list, ws.pid);
+        }
       }
     });
   });

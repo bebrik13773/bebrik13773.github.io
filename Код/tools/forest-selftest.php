@@ -1522,6 +1522,41 @@ wf_st_test($results, 'Чат (ДЛ-22): отправка, история, мут
     return ['0 расхождений', $bad ? implode(', ', $bad) : '0 расхождений'];
 });
 
+wf_st_test($results, 'Чат (РТ-05): PHP подписывает сообщение для realtime, поля и выключенный канал', function () {
+    $msg = ['id' => 5, 'pid' => 9, 'name' => 'Деревня', 'text' => 'Привет', 'ts' => time()];
+    $key = str_repeat('k', 32);
+    $cfg = ['enabled' => true, 'alg' => 'hmac', 'sign_kid' => 'p1', 'sign_key' => $key];
+    $tok = wf_chat_fanout($msg, $cfg);
+    $bad = [];
+    if (!is_string($tok) || $tok === '') {
+        $bad[] = 'нет токена';
+    } else {
+        $parts = explode('.', $tok);
+        $payload = count($parts) === 2 ? json_decode((string) wf_rt_b64u_dec($parts[0]), true) : null;
+        if (!is_array($payload)) {
+            $bad[] = 'формат';
+        } else {
+            if (($payload['typ'] ?? '') !== 'evt' || ($payload['k'] ?? '') !== 'chat' || (int) ($payload['pid'] ?? 0) !== 9) {
+                $bad[] = 'поля';
+            }
+            if (($payload['chat'][0]['id'] ?? 0) !== 5 || ($payload['chat'][0]['text'] ?? '') !== 'Привет') {
+                $bad[] = 'сообщение';
+            }
+        }
+        $sig = count($parts) === 2 ? wf_rt_b64u_dec($parts[1]) : null;
+        if ($sig === null || !wf_rt_verify_raw('hmac', $key, $parts[0], $sig)) {
+            $bad[] = 'подпись';
+        }
+        if (strlen($tok) > (int) forest_config('rt.fanout_max_len')) {
+            $bad[] = 'длина';
+        }
+    }
+    if (wf_chat_fanout($msg, ['enabled' => false]) !== null) {
+        $bad[] = 'выключенный РТ';
+    }
+    return ['0 расхождений', $bad ? implode(', ', $bad) : '0 расхождений'];
+});
+
 wf_st_test($results, 'Обмен (ДЛ-22): двустороннее подтверждение проводит вещи и монеты', function () use ($conn) {
     $a = 2147000032;
     $b = 2147000033;

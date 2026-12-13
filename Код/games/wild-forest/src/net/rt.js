@@ -74,6 +74,7 @@ export function createRtClient({
     onCorrect = () => {},
     onReceipt = () => {},
     onWorldChange = () => {},
+    onChat = () => {},
     onError = () => {},
     backoff = RT_BACKOFF_MS,
     jitter = 0.3,
@@ -356,6 +357,11 @@ export function createRtClient({
             case 'chg': {
                 // Быстрая доставка изменений мира (РТ-07): сервер уже проверил подпись и поля.
                 if (Array.isArray(m.list) && m.list.length) onWorldChange(m.list);
+                return;
+            }
+            case 'chat': {
+                // Быстрая доставка чата (РТ-05): сервер уже проверил подпись и поля сообщений.
+                if (Array.isArray(m.list) && m.list.length) onChat(m.list);
                 return;
             }
             case 'pong': {

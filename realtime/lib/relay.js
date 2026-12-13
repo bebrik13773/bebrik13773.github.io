@@ -48,14 +48,30 @@ function checkChange(c) {
   return null;
 }
 
+/** Длина строки в символах Unicode, как mb_strlen в PHP (эмодзи считается за один). */
+const charLen = (s) => [...s].length;
+
+/** Проверка одной записи чата (РТ-05): null — всё хорошо, иначе код ошибки. */
+function checkChat(c) {
+  if (!isObj(c)) return ERR.bad_token;
+  if (!INT(c.id) || c.id <= 0) return ERR.bad_token;
+  if (!INT(c.pid) || c.pid <= 0) return ERR.bad_token;
+  if (typeof c.name !== 'string' || charLen(c.name) < 1 || charLen(c.name) > RELAY.maxChatName) return ERR.bad_token;
+  if (typeof c.text !== 'string' || charLen(c.text) < 1 || charLen(c.text) > RELAY.maxChatText) return ERR.bad_token;
+  if (!INT(c.ts) || c.ts < 0) return ERR.bad_token;
+  return null;
+}
+
 /**
- * Приёмник relay: один на сервер. accept(tok, pid, now) проверяет подпись typ=evt, k=chg,
- * совпадение pid и записи. Возвращает { ok:true, list, dups } (только новые записи)
- * или { ok:false, error }. Пустой list — все id уже были, рассылать нечего.
+ * Приёмник relay: один на сервер. accept(tok, pid, now) проверяет подпись typ=evt, pid,
+ * вид события (k=chg — изменения мира, k=chat — сообщения) и записи.
+ * Возвращает { ok:true, kind, list, dups } (только новые записи) или { ok:false, error }.
+ * Пустой list — все id уже были, рассылать нечего.
  */
-export function createRelayGate({ alg, keys, dedup = createChangeDedup(), nowS = () => Math.floor(Date.now() / 1000) } = {}) {
+export function createRelayGate({ alg, keys, dedup = createChangeDedup(), chatDedup = createChangeDedup(), nowS = () => Math.floor(Date.now() / 1000) } = {}) {
   return {
     dedup,
+    chatDedup,
     accept(tok, pid, now = nowS()) {
       if (!INT(pid) || pid < 0) return { ok: false, error: ERR.bad_token };
       if (typeof tok !== 'string' || tok.length === 0 || tok.length > RELAY.maxTokenLen) {
@@ -64,7 +80,28 @@ export function createRelayGate({ alg, keys, dedup = createChangeDedup(), nowS =
       const r = verifyToken(tok, { alg, keys, typ: TYP.events, now });
       if (!r.ok) return { ok: false, error: r.error };
       const p = r.payload;
-      if (p.pid !== pid || p.k !== 'chg') return { ok: false, error: ERR.bad_token };
+      if (p.pid !== pid) return { ok: false, error: ERR.bad_token };
+
+      if (p.k === 'chat') {
+        // Сообщение подписал PHP для этого игрока: автором может быть только он сам.
+        if (pid <= 0 || !Array.isArray(p.chat) || p.chat.length === 0 || p.chat.length > RELAY.maxChat) {
+          return { ok: false, error: ERR.bad_token };
+        }
+        const all = [];
+        for (const c of p.chat) {
+          if (checkChat(c) !== null || c.pid !== pid) return { ok: false, error: ERR.bad_token };
+          all.push({ id: c.id, pid: c.pid, name: c.name, text: c.text, ts: c.ts });
+        }
+        const list = [];
+        let dups = 0;
+        for (const c of all) {
+          if (chatDedup.add(c.id)) list.push(c);
+          else dups += 1;
+        }
+        return { ok: true, kind: 'chat', list, dups };
+      }
+
+      if (p.k !== 'chg') return { ok: false, error: ERR.bad_token };
       if (!Array.isArray(p.chg) || p.chg.length === 0 || p.chg.length > RELAY.maxChanges) {
         return { ok: false, error: ERR.bad_token };
       }
@@ -79,7 +116,7 @@ export function createRelayGate({ alg, keys, dedup = createChangeDedup(), nowS =
         if (dedup.add(c.id)) list.push(c);
         else dups += 1;
       }
-      return { ok: true, list, dups };
+      return { ok: true, kind: 'chg', list, dups };
     },
   };
 }

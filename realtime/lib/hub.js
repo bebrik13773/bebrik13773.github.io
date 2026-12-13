@@ -42,6 +42,7 @@ export class Hub {
       msgIn: 0, msgDropped: 0, framesOut: 0, bytesOut: 0, corrections: 0, strikes: 0, blocks: 0,
       emoOut: 0, enters: 0, leaves: 0, skipped: 0, cpOut: 0, joined: 0,
       chgIn: 0, chgOut: 0, chgRecords: 0, chgDup: 0, chgBad: 0,
+      chatIn: 0, chatOut: 0, chatRecords: 0, chatDup: 0,
     };
   }
 
@@ -184,6 +185,24 @@ export class Hub {
       this.m.chgRecords += part.length;
     }
     this.m.chgOut += recipients;
+    return recipients;
+  }
+
+  /**
+   * Рассылка чата города (РТ-05): сообщение видят все, кто сейчас на связи, включая автора
+   * (клиент сам убирает дубль по id). Медленным не шлём — они догонят обычным sync.
+   * Возвращает число получателей.
+   */
+  broadcastChat(list) {
+    if (!Array.isArray(list) || list.length === 0) return 0;
+    let recipients = 0;
+    for (const p of this.players.values()) {
+      if (p.conn.buffered() > BUFFER_SKIP) { this.m.skipped++; continue; }
+      p.conn.sendJson({ t: 'chat', list });
+      recipients++;
+      this.m.chatRecords += list.length;
+    }
+    this.m.chatOut += recipients;
     return recipients;
   }
 

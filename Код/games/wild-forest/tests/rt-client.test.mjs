@@ -22,7 +22,7 @@ function make(opts = {}) {
     const active = () => [...timers].filter((h) => !h.canceled).sort((a, b) => a.at - b.at);
     const run = (h) => { timers.delete(h); clock.t = h.at; h.fn(); return h.ms; };
     const mock = createMockRt({ now: () => clock.t + (opts.serverAhead || 0) });
-    const events = { status: [], auth: [], enter: [], leave: [], frame: [], emote: [], correct: [], receipt: [], change: [], error: [] };
+    const events = { status: [], auth: [], enter: [], leave: [], frame: [], emote: [], correct: [], receipt: [], change: [], chat: [], error: [] };
     const client = createRtClient({
         url: 'wss://mock/',
         token: 'tok-1',
@@ -42,6 +42,7 @@ function make(opts = {}) {
         onCorrect: (p) => events.correct.push(p),
         onReceipt: (t) => events.receipt.push(t),
         onWorldChange: (l) => events.change.push(l),
+        onChat: (l) => events.chat.push(l),
         onError: (c, w) => events.error.push({ c, w }),
         ...(opts.client || {}),
     });
@@ -233,6 +234,21 @@ test('РТ-клиент: relay уходит в сокет, чужие измен
     sock.close(1000, 'bye');
     await flush();
     assert.equal(h.client.sendRelay('abcdef'), false, 'без канала relay не отправляется');
+});
+
+test('РТ-клиент: сообщения чата из realtime приходят в onChat (РТ-05)', async () => {
+    const h = make();
+    h.client.start();
+    await flush();
+    const sock = [...h.mock.sockets][0];
+    const list = [{ id: 7, pid: 2, name: 'Деревня', text: 'Привет', ts: 1 }];
+    sock._sendJson({ t: 'chat', list });
+    await flush();
+    assert.deepEqual(h.events.chat, [list]);
+    sock._sendJson({ t: 'chat', list: [] });
+    sock._sendJson({ t: 'chat' });
+    await flush();
+    assert.equal(h.events.chat.length, 1);
 });
 
 test('РТ-клиент: часы сервера по ping (медиана), без токена не подключается', async () => {

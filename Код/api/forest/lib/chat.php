@@ -5,10 +5,11 @@ if (isset($_SERVER['SCRIPT_FILENAME']) && @realpath((string) $_SERVER['SCRIPT_FI
 }
 /**
  * Дикий Лес: общий чат города (ДЛ-22). Сообщение проходит через PHP (фильтр, мут, лимиты, запись),
- * а клиент забирает новые сообщения вместе с sync (РТ-05 позже ускорит доставку, не меняя формат).
+ * а клиент забирает новые сообщения вместе с sync (РТ-05 ускоряет доставку через realtime, не меняя формат).
  * История лежит в forest_chat; жалобы — в forest_log (kind=chat_report, там же цитата сообщения).
  */
 require_once __DIR__ . '/common.php';
+require_once __DIR__ . '/rt.php';
 require_once dirname(__DIR__, 2) . '/messages/moderation.php';
 
 /** Сколько сообщений отдаём за один запрос (последние при cursor=0, иначе новые после cursor). */
@@ -233,4 +234,24 @@ function wf_chat_report($conn, int $reporterId, int $messageId, string $reason, 
     ]);
 
     return ['ok' => true];
+}
+
+/**
+ * Подписанный fanout сообщения для realtime (РТ-05). null — РТ выключен или токен не влез:
+ * сообщение всё равно уйдёт обычным sync и опросом панели, ничего не теряется.
+ */
+function wf_chat_fanout(array $message, ?array $settings = null): ?string
+{
+    $cfg = $settings ?? wf_rt_settings();
+    if (empty($cfg['enabled'])) {
+        return null;
+    }
+    $maxLen = max(256, (int) forest_config('rt.fanout_max_len'));
+    $ttl = max(1, (int) forest_config('rt.evt_ttl_s'));
+    $token = wf_rt_make_token(
+        (string) $cfg['alg'], (string) $cfg['sign_kid'], (string) $cfg['sign_key'], 'evt',
+        (int) $message['pid'], ['k' => 'chat', 'chat' => [$message]], time(), $ttl
+    );
+
+    return $token !== null && strlen($token) <= $maxLen ? $token : null;
 }

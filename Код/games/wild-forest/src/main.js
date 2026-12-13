@@ -1,4 +1,4 @@
-import { STATES, CHAT_POLL_MS } from './config.js';
+import { STATES, CHAT_POLL_MS, CHAT_POLL_RT_MS } from './config.js';
 import { renderBuildId, startAutoUpdate } from './update.js';
 import { createQualityController, lowerQuality, shouldSuggestLower, getPreset } from './core/quality.js';
 import { createRendererHost, detectWebGL } from './core/renderer.js';
@@ -313,6 +313,13 @@ async function boot() {
         chatCursor = chatUi.cursor;
     }
 
+    /** Сообщения, пришедшие по realtime (РТ-05): панель сама убирает дубли по id. */
+    function applyChatList(list) {
+        if (!Array.isArray(list) || list.length === 0) return;
+        chatUi.receive({ list });
+        chatCursor = chatUi.cursor;
+    }
+
     async function refreshChat(after) {
         if (!online) { chatUi.setStatus(S.chat.offline, true); return; }
         const res = await apiCall('chat', { method: 'GET', query: { after: Math.max(0, Number(after) || 0) } });
@@ -326,6 +333,8 @@ async function boot() {
         if (!res.ok) { chatUi.fail(res.error, res.message); return; }
         chatUi.sent(res.data && res.data.message);
         chatCursor = Math.max(chatCursor, Number(res.data && res.data.cursor) || 0);
+        // РТ-05: пересылаем подписанное сообщение в realtime; без канала его всё равно привезёт sync.
+        if (rt && res.data && typeof res.data.fanout === 'string') rt.sendRelay(res.data.fanout);
     }
 
     async function reportChat(id, reason) {
@@ -337,11 +346,23 @@ async function boot() {
 
     function startChatPolling() {
         stopChatPolling();
-        chatTimer = window.setInterval(() => { if (chatUi.isOpen) refreshChat(chatCursor); }, CHAT_POLL_MS);
+        scheduleChatPoll();
+    }
+
+    /** С живым realtime опрос реже: сообщения приходят сами, а это только запасной путь. */
+    function scheduleChatPoll() {
+        stopChatPolling();
+        const delay = rt && rt.online ? CHAT_POLL_RT_MS : CHAT_POLL_MS;
+        chatTimer = window.setTimeout(async () => {
+            chatTimer = 0;
+            if (!chatUi.isOpen) return;
+            await refreshChat(chatCursor);
+            if (chatUi.isOpen) scheduleChatPoll();
+        }, delay);
     }
 
     function stopChatPolling() {
-        if (chatTimer) { clearInterval(chatTimer); chatTimer = 0; }
+        if (chatTimer) { clearTimeout(chatTimer); chatTimer = 0; }
     }
 
     /** «Написать» из игры: открываем существующий кликер на переписке (?dm=). */
@@ -860,6 +881,7 @@ async function boot() {
             onCorrect(p) { world.teleport(p.x, p.z); notify({ text: S.net.corrected }); },
             onReceipt(tok) { if (sync) sync.addReceipt(tok); },
             onWorldChange(list) { if (changeCtx) applyWorldChanges(list, changeCtx); },
+            onChat(list) { applyChatList(list); },
             onError(code, why) {
                 logClient('rt', `error: ${code}${why ? ' ' + why : ''}`);
                 // Токен протух или не подошёл: просим sync выдать свежий (он придёт полем rt).

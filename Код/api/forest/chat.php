@@ -67,10 +67,16 @@ try {
         forest_error((string) ($result['error'] ?? 'bad_state'), $result['message'] ?? null);
     }
 
-    forest_json_out([
+    $reply = [
         'message' => $result['message'],
         'cursor' => (int) $result['message']['id'],
-    ]);
+    ];
+    // РТ-05: подписанный fanout клиент-автор сразу перешлёт в realtime, и город увидит сообщение за секунду.
+    $fanout = wf_chat_fanout($result['message']);
+    if ($fanout !== null) {
+        $reply['fanout'] = $fanout;
+    }
+    forest_json_out($reply);
 } catch (Throwable $error) {
     forest_fail($error);
 }
